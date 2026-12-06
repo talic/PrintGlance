@@ -70,9 +70,9 @@ final class PrepareAmsHmsTests: XCTestCase {
         XCTAssertEqual(trays[0].remain, 80)
         XCTAssertEqual(trays[0].color, "F5C6A0FF")
         XCTAssertEqual(trays.last?.name, "ABS")
-        XCTAssertEqual(trays.last?.remain, 55)
+        XCTAssertNil(trays.last?.remain, "the printer can't measure an external spool")
         XCTAssertEqual(GlanceContent.trayLine(trays[0]), "A1 · PLA Matte  80%")
-        XCTAssertEqual(GlanceContent.trayLine(trays[3]), "External · ABS  55%")
+        XCTAssertEqual(GlanceContent.trayLine(trays[3]), "External · ABS")
 
         let groups = GlanceContent.amsGroups(row)
         XCTAssertEqual(groups.map(\.header), ["AMS A · Humid", nil])
@@ -114,6 +114,43 @@ final class PrepareAmsHmsTests: XCTestCase {
         let one = BambuPrint.row(id: "x2d", name: "X2D", printObj: single, online: true)
         XCTAssertEqual(one.trays?.last?.label, "External")
         XCTAssertEqual(one.trays?.last?.name, "ignored")
+    }
+
+    /// The printer can't measure an external spool. Dual-nozzle printers send `remain` 0 for an empty holder, which
+    /// read as a spool at 0%; a loaded one's number means nothing either.
+    func testExternalSpoolsHaveNoPercentAndEmptyHoldersAreLeftOut() throws {
+        let loadedR: [String: Any] = ["id": "255", "tray_type": "TPU", "tray_info_idx": "GFU01", "remain": 0, "tray_color": "FF6600FF"]
+        let loadedL: [String: Any] = ["id": "254", "tray_type": "PLA", "remain": 0]
+        let emptyL: [String: Any] = ["id": "254", "tray_type": "", "tray_info_idx": "", "remain": 0, "tray_color": "00000000",
+                                     "tray_uuid": "00000000000000000000000000000000"]
+        let colorOnly: [String: Any] = ["id": "254", "remain": 0, "tray_color": "FFFFFFFF"]
+        let ams: [String: Any] = ["ams": ["ams": [["id": "0", "tray": [
+            ["id": "0", "tray_type": "PLA", "remain": 0],
+            ["id": "1", "remain": 0],
+            ["id": "2"],
+        ]]]]]
+
+        // Dual nozzle: `vir_slot`.
+        let dual = BambuPrint.trays(ams.merging(["vir_slot": [loadedR, emptyL]]))
+        XCTAssertEqual(dual.map(\.label), ["A1", "A2", "External R"], "no External L")
+        XCTAssertEqual(dual.map(\.remain), [0, 0, nil], "AMS trays keep their 0, even a slot with only a percent")
+        XCTAssertEqual(dual.last?.name, "TPU 95A")
+        XCTAssertEqual(dual.map(GlanceContent.trayLine), ["A1 · PLA  0%", "A2  0%", "External R · TPU 95A"])
+        let both = BambuPrint.trays(["vir_slot": [loadedR, loadedL]])
+        XCTAssertEqual(both.map(\.label), ["External R", "External L"])
+        XCTAssertEqual(both.map(\.remain), [nil, nil])
+        XCTAssertTrue(BambuPrint.trays(["vir_slot": [emptyL, emptyL.merging(["id": "255"])]]).isEmpty)
+
+        // One nozzle: `vt_tray`.
+        let single = BambuPrint.trays(["vt_tray": loadedL])
+        XCTAssertEqual(single.map(\.label), ["External"])
+        XCTAssertEqual(single.map(\.remain), [nil])
+        XCTAssertEqual(single.map(GlanceContent.trayLine), ["External · PLA"])
+        XCTAssertTrue(BambuPrint.trays(["vt_tray": emptyL]).isEmpty)
+        XCTAssertEqual(BambuPrint.trays(["vt_tray": colorOnly]).map(\.color), ["FFFFFFFF"], "a color alone is a spool")
+
+        let row = BambuPrint.row(id: "h2d", name: "H2D", printObj: ["gcode_state": "IDLE", "vir_slot": [loadedR, emptyL]], online: true)
+        XCTAssertEqual(GlanceContent.amsGroups(row).map { $0.trays.map(GlanceContent.trayLine) }, [["External R · TPU 95A"]])
     }
 
     func testOneAMSWithoutHumidityHasNoHeader() {

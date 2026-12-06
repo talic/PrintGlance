@@ -96,6 +96,64 @@ final class PrinterFileTests: XCTestCase {
         XCTAssertEqual(entry.endedAt, ended)
     }
 
+    /// Model Browser adds up `endedAt` minus `startedAt` as printer time, so a print first seen part-way through
+    /// has no start: when PrintGlance noticed it would make the print short.
+    func testStartedAtOnlyWhenPrintGlanceSawThePrintBegin() throws {
+        let started = now.addingTimeInterval(-7_200)
+        let ended = now.addingTimeInterval(-600)
+        func entry(_ state: String, sawStart: Bool?) throws -> PrinterFile.Entry {
+            let printer = row(state)
+            let done = state == "FINISH"
+            let history = [JobLogRow(serial: printer.id, name: "Voyager", jobId: "t1", startAt: started,
+                                     endedAt: done ? ended : nil, outcome: done ? JobLog.outcomeOK : nil, sawStart: sawStart)]
+            let file = PrinterFile.make(doc: PrintDoc(v: 1, printers: [printer]), reports: [:], history: history, now: now)
+            return try XCTUnwrap(file.printers.first)
+        }
+
+        let partWay = try entry("FINISH", sawStart: false)
+        XCTAssertNil(partWay.startedAt, "first seen part-way through")
+        XCTAssertEqual(partWay.endedAt, ended, "the end was still seen")
+        XCTAssertNil(try entry("RUNNING", sawStart: false).startedAt)
+
+        let seen = try entry("FINISH", sawStart: true)
+        XCTAssertEqual(seen.startedAt, started)
+        XCTAssertEqual(seen.endedAt, ended)
+        XCTAssertEqual(try entry("RUNNING", sawStart: true).startedAt, started)
+
+        XCTAssertEqual(try entry("FINISH", sawStart: nil).startedAt, started, "older rows didn't record it and keep their start")
+    }
+
+    /// As dual-nozzle printers send them: an empty holder with `remain` 0, which the file used to list as a spool
+    /// at 0%. The printer can't measure an external spool.
+    func testExternalSpoolsHaveNoPercentAndAnEmptyHolderIsLeftOut() throws {
+        let printObj: [String: Any] = [
+            "ams": ["ams": [["id": "0", "tray": [
+                ["id": "0", "tray_type": "PLA", "tray_info_idx": "GFA01", "remain": 0, "tray_color": "CBC6B8FF"],
+            ]]]],
+            "vir_slot": [
+                ["id": "255", "tray_type": "TPU", "tray_info_idx": "GFU01", "remain": 0, "tray_color": "FF6600FF"],
+                ["id": "254", "tray_type": "", "tray_info_idx": "", "remain": 0, "tray_color": "00000000",
+                 "tray_uuid": "00000000000000000000000000000000"],
+            ],
+        ]
+        var printer = row("IDLE")
+        printer.trays = BambuPrint.trays(printObj)
+        let file = PrinterFile.make(doc: PrintDoc(v: 1, printers: [printer]), reports: [:], history: [], now: now)
+        let entry = try XCTUnwrap(file.printers.first)
+        XCTAssertEqual(entry.trays, [
+            PrinterFile.Tray(slot: "A1", filament: "PLA Matte", color: "CBC6B8FF", remain: 0),
+            PrinterFile.Tray(slot: "External R", filament: "TPU 95A", color: "FF6600FF"),
+        ], "an AMS tray keeps its 0; no External L")
+
+        let url = scratchDirectory().appendingPathComponent(PrinterFile.fileName)
+        try file.save(to: url)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        let trays = try XCTUnwrap((json["printers"] as? [[String: Any]])?.first?["trays"] as? [[String: Any]])
+        XCTAssertEqual(trays.map { $0["slot"] as? String }, ["A1", "External R"])
+        XCTAssertEqual(trays[0]["remain"] as? Int, 0)
+        XCTAssertFalse(trays[1].keys.contains("remain"), "no remain key at all on an external spool")
+    }
+
     func testHistoryOfAnotherPrintIsNotUsed() throws {
         let printing = row("RUNNING", jobId: "t2")
         let history = [JobLogRow(serial: printing.id, name: "Voyager", jobId: "t1", startAt: now)]
@@ -143,8 +201,34 @@ final class PrinterFileModelTests: XCTestCase {
         XCTAssertEqual(entry.project, "Dino Eggs")
         XCTAssertEqual(entry.plate, 2)
         XCTAssertEqual(entry.state, "Printing")
-        XCTAssertNotNil(entry.startedAt, "history opened a row for it")
+        XCTAssertNil(entry.startedAt, "first seen at 10%, so PrintGlance doesn't know when it started")
         XCTAssertFalse(String(decoding: try Data(contentsOf: url), as: UTF8.self).contains(PrinterSettings.x2d().accessCode))
+    }
+
+    func testOnlyAPrintSeenFromItsStartHasAStartTime() throws {
+        let h = ModelHarness(self)
+        let link = try XCTUnwrap(h.add(.x2d()).first)
+        link.accept()
+        link.report(["gcode_state": "RUNNING", "stg_cur": 2, "layer_num": 0, "mc_percent": 0, "mc_remaining_time": 90,
+                     "task_id": "t1", "subtask_name": "Dino Eggs"])
+        var entry = try XCTUnwrap(try entries(h).first)
+        XCTAssertEqual(entry["state"] as? String, "Starting")
+        XCTAssertNotNil(entry["startedAt"], "seen Starting")
+        link.report(Report.running(percent: 40, task: "t1"))
+        link.report(Report.state("FINISH", task: "t1"))
+        entry = try XCTUnwrap(try entries(h).first)
+        XCTAssertEqual(entry["state"] as? String, "Finished")
+        XCTAssertNotNil(entry["startedAt"])
+        XCTAssertNotNil(entry["endedAt"])
+
+        // The next print, first seen part-way through, as when the Mac wakes mid-print.
+        link.report(Report.running(percent: 40, task: "t2"))
+        XCTAssertNil(try entries(h).first?["startedAt"])
+        link.report(Report.state("FINISH", task: "t2"))
+        entry = try XCTUnwrap(try entries(h).first)
+        XCTAssertEqual(entry["state"] as? String, "Finished")
+        XCTAssertNil(entry["startedAt"], "when PrintGlance noticed it would make the print short")
+        XCTAssertNotNil(entry["endedAt"], "the end was seen")
     }
 
     func testRemovingEveryPrinterEmptiesTheFile() throws {
@@ -179,11 +263,12 @@ final class PrinterFileModelTests: XCTestCase {
         let links = h.add(.x2d(), .p1s(), a1)
         links[0].accept()
         links[1].accept()
-        links[0].report(Report.running(percent: 16, minutesLeft: 90))
+        links[0].report(Report.running(percent: 1, minutesLeft: 90))
         links[1].report(Report.running(percent: 19, minutesLeft: 88, job: "Gears", task: "t9"))
         let url = PrinterFile.url(besideHistory: h.jobsURL)
         let printing = try Data(contentsOf: url)
         XCTAssertEqual(try entries(h).map { $0["state"] as? String }, ["Printing", "Printing", "Offline"])
+        XCTAssertEqual(try entries(h).map { $0["startedAt"] != nil }, [true, false, false], "the P1S was first seen at 19%")
         let history = try Data(contentsOf: h.jobsURL)
         let posted = h.notifications.posted.count
 
@@ -224,7 +309,7 @@ final class PrinterFileModelTests: XCTestCase {
         XCTAssertEqual(back.map { $0["state"] as? String }, ["Printing", "Offline", "Offline"])
         XCTAssertEqual(back[0]["percent"] as? Int, 17)
         XCTAssertNotNil(back[0]["finishAt"])
-        XCTAssertNotNil(back[0]["startedAt"], "History's print from before the relaunch")
+        XCTAssertNotNil(back[0]["startedAt"], "History's print from before the relaunch, seen from 1%")
     }
 
     /// One printer failing while another may still answer: the file waits, so the other doesn't read Printing,

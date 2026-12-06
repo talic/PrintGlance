@@ -1,8 +1,10 @@
 import Foundation
 
 /// The printers as PrintGlance sees them, written to `printers.json` beside the history so another app on
-/// this Mac can read them (Model Browser plans its print queue from it). PrintGlance never reads it back.
-/// Version 1. Add fields only as optionals: readers skip what they don't know.
+/// this Mac can read them (Model Browser plans its print queue from it, and follows each spool by its serial
+/// for filament stock). PrintGlance never reads it back.
+/// Version 1. Add fields only as optionals: readers skip what they don't know. Never change a field's type:
+/// Model Browser decodes the whole file at once, so one wrong type makes it drop every printer.
 struct PrinterFile: Codable, Equatable, Sendable {
     static let fileName = "printers.json"
 
@@ -32,11 +34,13 @@ struct PrinterFile: Codable, Equatable, Sendable {
         var remainingS: Int?
         /// Starting, Printing or Paused: when the printer should report Finished, with how late it runs added.
         var finishAt: Date?
-        /// When PrintGlance saw this print start, if it did.
+        /// When PrintGlance saw this print start. Nil for a print first seen part-way through, so
+        /// `endedAt` minus this is never short.
         var startedAt: Date?
         /// Finished or Failed: when PrintGlance saw it end, if it did.
         var endedAt: Date?
-        /// Paused or Failed: why, in words, when a code has a plain reason.
+        /// Paused or Failed: why, in words, for the first code that has a reason: PrintGlance's short reason for a
+        /// common code, else, from 1.8, Bambu's own description when Bambu Studio is on this Mac.
         var reason: String?
         /// Paused or Failed: the codes the printer gave.
         var errorCodes: [String]?
@@ -46,13 +50,13 @@ struct PrinterFile: Codable, Equatable, Sendable {
     }
 
     struct Tray: Codable, Equatable, Sendable {
-        /// A1…D4, HT-A, External.
+        /// A1…D4, HT-A, External, External L/R.
         var slot: String?
         /// "PLA Matte".
         var filament: String?
         /// RRGGBBAA.
         var color: String?
-        /// Percent left, when the spool reports it.
+        /// Percent left, when the AMS reports it. AMS trays only: external spools have none.
         var remain: Int?
         /// Bambu's product code from the spool's tag: "A01-W3", as printed on its box. From 1.7.
         var code: String?
@@ -87,7 +91,7 @@ struct PrinterFile: Codable, Equatable, Sendable {
                 percent: row.percent,
                 remainingS: row.remainingS,
                 finishAt: timed ? row.remainingS.map { minute(now.addingTimeInterval(TimeInterval($0))) } : nil,
-                startedAt: logged?.startAt,
+                startedAt: logged?.seenStartAt,
                 endedAt: state == .finished || state == .failed ? logged?.endedAt : nil,
                 reason: GlanceContent.errorReason(row),
                 errorCodes: codes.isEmpty ? nil : codes,

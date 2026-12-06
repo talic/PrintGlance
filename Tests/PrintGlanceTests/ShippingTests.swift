@@ -166,6 +166,9 @@ final class ShippingTests: XCTestCase {
 
         try readme(contains: "or **Empty**")
         XCTAssertEqual(GlanceContent.trayLine(AMSTray(id: "A3", name: nil, remain: nil, color: nil, label: "A3", unit: "A")), "A3 · Empty")
+        try readme(contains: "An external spool shows no percent, because the printer can't measure it. An empty external holder isn't listed.")
+        XCTAssertEqual(BambuPrint.trays(["vt_tray": ["tray_type": "PLA", "remain": 0]]).map(GlanceContent.trayLine), ["External · PLA"])
+        XCTAssertTrue(BambuPrint.trays(["vt_tray": ["tray_type": "", "remain": 0]]).isEmpty)
         try readme(contains: "orange when the AMS is humid: **Humid**, or 60% and up")
         XCTAssertTrue(GlanceContent.isHumid(AMSUnit(id: "A", humidityLevel: 2)))
         XCTAssertEqual(GlanceContent.humidityText(AMSUnit(id: "A", humidityLevel: 2)), "Humid")
