@@ -124,6 +124,11 @@ final class ShippingTests: XCTestCase {
         XCTAssertEqual(GlanceContent.finishingSoonTitle(lead: 10), "Print Finishing Soon (10 Min Before)")
     }
 
+    func testFinishingSoonComesAgainOnlyForALongWayToGo() throws {
+        try readme(contains: "It comes again only if the time left climbs to more than 10 minutes above your choice.")
+        XCTAssertEqual(ComingOff.againS, 10 * 60)
+    }
+
     @MainActor
     func testLookUpOnNotices() throws {
         try readme(contains: "A paused or failed notice with an error code also has **Look Up**.")

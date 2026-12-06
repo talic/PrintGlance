@@ -532,6 +532,173 @@ final class ComingOffTests: XCTestCase {
         XCTAssertEqual(ComingOff.load(d), c)
     }
 
+    // MARK: - What the user sees when time left doesn't keep pace with the clock
+
+    /// The steady print, replayed through Notification Center: one notice, when 10 minutes are left.
+    func testASteadyPrintShowsOneNotice() {
+        var r = Replay()
+        for t in stride(from: 0, to: 3600, by: 30) {
+            r.report(leftS: (60 - t / 60) * 60, at: t)
+        }
+        r.end(at: 3600)
+        XCTAssertEqual(r.seen, [Replay.Seen(at: 3000, body: "About 10 minutes left.", leftS: 660)])
+    }
+
+    /// A faster speed profile at minute 20 drops time left from 40 to 32 minutes, and then each of
+    /// the printer's minutes takes longer than one on the clock. One notice for the print. Reports
+    /// every 5 seconds stand for the app's own tick, which weighs the last report again.
+    func testSlowMinutesAfterASpeedChangeShowOneNotice() {
+        for secondsPerMinute in stride(from: 62, through: 96, by: 2) {
+            for every in [5, 10, 20, 30] {
+                let r = speedChange(to: 32, secondsPerMinute: secondsPerMinute, every: every)
+                XCTAssertEqual(r.seen.count, 1, "\(secondsPerMinute) s a minute, a report every \(every) s: \(r.seen)")
+            }
+        }
+    }
+
+    /// The printer's minutes run fast: time left reaches the lead time before the notice
+    /// scheduled for it. The notice comes then, and says what is left.
+    func testFastMinutesShowOneNoticeWhenTheLeadTimeIsReached() {
+        for secondsPerMinute in stride(from: 40, through: 58, by: 2) {
+            for every in [5, 10, 20, 30] {
+                let r = speedChange(to: 32, secondsPerMinute: secondsPerMinute, every: every)
+                let label = "\(secondsPerMinute) s a minute, a report every \(every) s"
+                XCTAssertEqual(r.seen.count, 1, "\(label): \(r.seen)")
+                guard let seen = r.seen.first, let lead = r.leadReachedAt else { continue }
+                XCTAssertLessThanOrEqual(seen.at, lead, "no later than the report at 10 minutes: \(label)")
+                let left = (seen.leftS + 59) / 60
+                XCTAssertTrue(
+                    [left, left - 1].map { "About \($0) minutes left." }.contains(seen.body),
+                    "\(seen.body) with \(seen.leftS) s left by the last report: \(label)"
+                )
+            }
+        }
+    }
+
+    /// A notice that went out while the printer still said a little over 10 minutes is not sent
+    /// again after a pause or a lost connection.
+    func testPauseOrOfflineAfterTheNoticeWentOutDoesNotSendItAgain() {
+        for state in ["PAUSE", "OFFLINE"] {
+            var r = Replay()
+            r.report(leftS: 3600, at: 0)
+            r.report(leftS: 660, at: 2990)
+            r.report(state, leftS: 660, at: 3010)
+            r.report(leftS: 660, at: 3600)
+            r.report(leftS: 660, at: 3630)
+            r.report(leftS: 600, at: 3660)
+            r.end(at: 4260)
+            XCTAssertEqual(r.seen.map(\.at), [3000], state)
+        }
+    }
+
+    /// The notice went out, then time left jumped far up: the print really has a long way to go, so
+    /// it comes again once. A jump of a few minutes doesn't send it again.
+    func testTimeLeftJumpingFarAfterTheNoticeSendsItAgainOnce() {
+        var far = Replay()
+        far.report(leftS: 3600, at: 0)
+        far.report(leftS: 660, at: 2990)
+        for t in stride(from: 3030, to: 3030 + 40 * 60, by: 30) {
+            far.report(leftS: (40 - (t - 3030) / 60) * 60, at: t)
+        }
+        far.end(at: 3030 + 40 * 60)
+        XCTAssertEqual(far.seen.map(\.at), [3000, 3030 + 30 * 60])
+        XCTAssertEqual(far.seen.map(\.body), ["About 10 minutes left.", "About 10 minutes left."])
+        XCTAssertEqual(far.actions.filter { $0.at > 3000 && $0.action.interval != nil }.count, 1, "scheduled again once")
+
+        var near = Replay()
+        near.report(leftS: 3600, at: 0)
+        near.report(leftS: 660, at: 2990)
+        for t in stride(from: 3030, to: 3030 + 15 * 60, by: 30) {
+            near.report(leftS: (15 - (t - 3030) / 60) * 60, at: t)
+        }
+        near.end(at: 3030 + 15 * 60)
+        XCTAssertEqual(near.seen.map(\.at), [3000], "11 to 15 minutes left is not again")
+    }
+
+    /// The notice is a minute away when time left reaches the lead time: it is replaced by one now.
+    func testReachingTheLeadTimeBeforeTheNoticeReplacesIt() {
+        var c = ComingOff()
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        XCTAssertEqual(c.consider(printer: printer("RUNNING", remainingS: 660, jobId: "t1"), prefs: .default, now: start)?.interval, 60)
+        let now = c.consider(printer: printer("RUNNING", remainingS: 600, jobId: "t1"), prefs: .default, now: start + 30)
+        XCTAssertEqual(now?.immediate, true)
+        XCTAssertEqual(now?.identifier, "pg.comingoff.x2d.t1")
+        XCTAssertEqual(now?.cancelIds, ["pg.comingoff.x2d.t1"])
+        XCTAssertEqual(now?.body, "About 10 minutes left.")
+        XCTAssertEqual(c.phase["x2d|t1"], .done)
+        XCTAssertNil(c.consider(printer: printer("RUNNING", remainingS: 540, jobId: "t1"), prefs: .default, now: start + 90))
+    }
+
+    /// 60 minutes left; at minute 20 a speed change leaves `minutes`, and from then each of the
+    /// printer's minutes takes `secondsPerMinute` on the clock. A report every `every` seconds until Finished.
+    private func speedChange(to minutes: Int, secondsPerMinute: Int, every: Int) -> Replay {
+        var r = Replay()
+        var t = 0
+        while true {
+            let left = t < 1200 ? 60 - t / 60 : minutes - (t - 1200) / secondsPerMinute
+            if left <= 0 {
+                r.end(at: t)
+                return r
+            }
+            r.report(leftS: left * 60, at: t)
+            t += every
+        }
+    }
+
+    /// Reports played through `ComingOff` and a stand-in for Notification Center: a scheduled notice
+    /// shows when the clock reaches it, unless an action canceled or replaced it first.
+    private struct Replay {
+        struct Seen: Equatable, CustomStringConvertible {
+            var at: Int
+            var body: String
+            /// Time left in the printer's last report when the notice showed.
+            var leftS: Int
+
+            var description: String { "\(at) s \"\(body)\" (\(leftS) s left)" }
+        }
+
+        var c = ComingOff()
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        private(set) var seen: [Seen] = []
+        private(set) var actions: [(at: Int, action: ComingOffAction)] = []
+        /// When a report first said the lead time was reached.
+        private(set) var leadReachedAt: Int?
+        private var pending: [String: (at: Int, body: String)] = [:]
+        private var leftS = 0
+
+        mutating func report(_ state: String = "RUNNING", leftS: Int, at t: Int) {
+            show(until: t)
+            self.leftS = leftS
+            if state == "RUNNING", leftS <= PrintNotifyPrefs.default.comingOffLead * 60, leadReachedAt == nil {
+                leadReachedAt = t
+            }
+            let p = Printer(id: "x2d", name: "X2D", state: state, percent: 80, remainingS: leftS, job: "Print in Parts", jobId: "t1")
+            guard let action = c.consider(printer: p, prefs: .default, now: start.addingTimeInterval(TimeInterval(t))) else { return }
+            actions.append((t, action))
+            for id in action.cancelIds {
+                pending[id] = nil
+            }
+            if action.immediate {
+                seen.append(Seen(at: t, body: action.body, leftS: leftS))
+            } else if let interval = action.interval {
+                // Like `GlanceModel.deliverComingOff`: the same identifier replaces the one on its way.
+                pending[action.identifier] = (t + max(1, Int(interval)), action.body)
+            }
+        }
+
+        mutating func end(at t: Int) {
+            report("FINISH", leftS: 0, at: t)
+            show(until: .max)
+        }
+
+        private mutating func show(until t: Int) {
+            for (id, n) in pending.sorted(by: { $0.value.at < $1.value.at }) where n.at <= t {
+                seen.append(Seen(at: n.at, body: n.body, leftS: leftS))
+                pending[id] = nil
+            }
+        }
+    }
+
     private func printer(_ state: String, remainingS: Int, jobId: String) -> Printer {
         Printer(
             id: "x2d",

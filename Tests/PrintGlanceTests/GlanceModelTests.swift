@@ -516,6 +516,25 @@ final class GlanceModelTests: XCTestCase {
         XCTAssertEqual(h.notifications.posted.filter { $0.id == id }.count, 1)
     }
 
+    /// The printer's minutes ran fast: it says 10 minutes left while the notice is still a minute
+    /// away. The notice comes now, in place of the one on its way.
+    func testFinishingSoonComesWhenTheLeadTimeIsReachedEarly() throws {
+        let h = ModelHarness(self)
+        let link = try XCTUnwrap(h.add(x2d).first)
+        link.accept()
+        link.report(Report.running(minutesLeft: 11))
+        let id = "pg.comingoff.\(x2d.serial).t1"
+        XCTAssertEqual(h.notifications.posted.filter { $0.id == id }.map(\.fireIn), [60])
+        let cancelledBefore = h.notifications.cancelled.count
+        link.report(Report.running(minutesLeft: 10))
+        XCTAssertEqual(Array(h.notifications.cancelled.dropFirst(cancelledBefore)), [id], "the one on its way is taken back")
+        let soon = h.notifications.posted.filter { $0.id == id }
+        XCTAssertEqual(soon.map(\.fireIn), [60, nil], "and replaced by one now")
+        XCTAssertEqual(soon.last?.body, "About 10 minutes left.")
+        link.report(Report.running(minutesLeft: 9))
+        XCTAssertEqual(h.notifications.posted.filter { $0.id == id }.count, 2, "once")
+    }
+
     func testTurningOffFinishingSoonCancelsTheScheduledNotice() throws {
         let h = ModelHarness(self)
         let link = try XCTUnwrap(h.add(x2d).first)

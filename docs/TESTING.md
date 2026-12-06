@@ -1,6 +1,6 @@
 # Testing PrintGlance
 
-The suite has two parts: **480 Swift tests** (XCTest, `Tests/PrintGlanceTests`) for the app, and **72 Python tests** (unittest, `Tests/Feed`) for the feed. Together they run in about 20 seconds and never touch the network (beyond loopback), Notification Center, this Mac's preferences, or a real printer. How the app works is in [ARCHITECTURE.md](ARCHITECTURE.md).
+The suite has two parts: **488 Swift tests** (XCTest, `Tests/PrintGlanceTests`) for the app, and **72 Python tests** (unittest, `Tests/Feed`) for the feed. Together they run in about 20 seconds and never touch the network (beyond loopback), Notification Center, this Mac's preferences, or a real printer. How the app works is in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Running
 
@@ -41,7 +41,7 @@ PG_RENDER_DIR=/tmp/pg-renders make test
 | **Wire** (real `MQTT311Client`, real TLS on loopback) | `MQTTWireTests` | The exact bytes of CONNECT, SUBSCRIBE, PUBLISH; CONNACK codes; refused ports; frame reassembly across reads and in one read; 150 KB reports; QoS 1; hostile frames (garbage lengths, packets over 4 MB, topics longer than their packet, truncated packets, non-UTF-8 topics, unknown packet types); a disconnect or replaced socket staying silent. | ~1.5 s |
 | **UI** (SwiftUI read through accessibility) | `UI/CardScreenTests`, `UI/PanelScreenTests`, `UI/SetupScreenTests`, `UI/LayoutTests`, `PhoneGlanceTests.testCardReadsInOrder` | What a person sees and can do in each state: exact text in reading order, which buttons exist and are enabled, VoiceOver names for every control, no `Optional(…)` leaking into text, pressing buttons and typing into fields, the full setup flow driven through the window, size limits for small displays and long names. | ~4 s |
 | **Security and privacy** | `SecurityTests`, `UpdateCheckTests`, `AppInstallerTests`, parts of `MQTTWireTests` | The access code only ever travels as the MQTT password (never in the log, client ID, notifications, or publishes); the app only ever publishes `pushall`; outbound URLs carry no serial; updates download only from `https://github.com`; an update installs only if the shipped key signed those exact bytes and it holds this app at a newer version, with the real unzip and swap in a scratch folder; seeded fuzzing of reports, error codes, and discovery packets never crashes or prints an optional. | ~0.5 s |
-| **Shipping** | `ShippingTests` | `Info.plist` keys the app relies on; README promises (four printers, 50 jobs, 20%, 5%, the Quiet Hours and Finishing Soon choices, Look Up on notices, 2-minute network settle, stage words, the paused example, the lost-connection wording, "only fetches GitHub") checked against the constants and functions that keep them. | ms |
+| **Shipping** | `ShippingTests` | `Info.plist` keys the app relies on; README promises (four printers, 50 jobs, 20%, 5%, the Quiet Hours and Finishing Soon choices, finishing soon coming again only 10 minutes above the choice, Look Up on notices, 2-minute network settle, stage words, the paused example, the lost-connection wording, "only fetches GitHub") checked against the constants and functions that keep them. | ms |
 | **Renders** | `RenderStatesTests` | PNGs of every state, skipped unless `PG_RENDER_DIR` is set. | — |
 | **Python feed** | `Tests/Feed/test_feed.py` | Merging, rows, AMS across units, job names, hostile numbers and nesting, the snapshot cache under threads, the read-only MQTT callbacks, the HTTP endpoints and token, the localhost default and LAN warning, idle timeouts, `/print.json` never carrying the serial, IP, or code, `bambu.self_test()`. | ~0.8 s |
 
@@ -98,7 +98,7 @@ All in `Tests/PrintGlanceTests/Support`.
 | Saved printers: cap, edit, focus, migration, Keychain | `SavedPrintersTests`, `AccessCodeStoreTests`, `PrintDocTests.testMigrateSingularSettings`, `…testReplacingOntoExistingSerial…` |
 | Setup window | `SetupFlowTests`, `SetupWorkflowTests`, `SetupScreenTests` |
 | Notifications: finish, fail, pause, lost connection, dedupe, permission, quiet hours, network settle, click | `PrintNotifyTests`, `GlanceModelTests` ("Notifications"), `ComingOffTests.testQuietHours…` |
-| Finishing soon | `ComingOffTests`, `GlanceModelTests.testFinishingSoon…`, `…testLeadTime…` |
+| Finishing soon, including time left that runs fast or slow after a speed change | `ComingOffTests`, `GlanceModelTests.testFinishingSoon…`, `…testLeadTime…` |
 | Finish time: learned lateness | `OverrunTests`, `GlanceModelTests.testLearnedLateness…` |
 | Low filament and runout | `FilamentAlertTests`, `RunoutTrackerTests`, `GlanceModelTests.testLowFilament…`, `…testFallingSpool…`, `CardScreenTests.testRunoutLineUnderTheBar` |
 | Error codes, reasons, lookup URLs | `PrepareAmsHmsTests`, `BambuCodeListTests` (Bambu Studio's lists, made up in a scratch folder), `CardScreenTests.testPaused…`, `…testFailed`, `SecurityTests.testErrorLookupSendsOnlyTheModelPrefix`, `SecurityTests.testRandomErrorCodesNeverCrash` |
