@@ -69,8 +69,20 @@ struct ComingOffAction: Equatable {
 
 /// Once-per-job "Print finishing soon" banner, `PrintNotifyPrefs.comingOffLead` minutes before the end.
 /// Not a `PrintNotify` state edge.
+///
+/// The notice is scheduled ahead, at the time the printer's time left points to. That time left doesn't
+/// always keep pace with the clock: after a speed change the printer's minutes can last longer or
+/// shorter than a minute. So each report is weighed against when the notice fires:
+/// - Still to come: it moves when the time left points more than `jumpS` away from it. Once the time
+///   left reaches the lead time, it comes at once in place of the one on its way, and says what's left.
+/// - Gone out: it isn't sent again for drift, a pause, or a lost connection. It is scheduled again only
+///   if the print now says the notice is more than `againS` away.
 struct ComingOff: Equatable {
     static let jumpS = 120
+    /// A notice that went out is scheduled again only when it would now fire further ahead than this:
+    /// the print was held up for a long time that the app didn't see (this Mac asleep, the app quit),
+    /// or its time left jumped far up. Minutes that run slow don't get it this far.
+    static let againS = 600
     static let listKey = "pg.comingoff.phase"
     static let fireAtKey = "pg.comingoff.fireAt"
     /// Held the delay from scheduling, which a steady print outran by a minute a minute. Dropped on
@@ -79,7 +91,7 @@ struct ComingOff: Equatable {
 
     var phase: [String: ComingOffPhase] = [:]
     /// When the scheduled notice fires, in whole seconds since 1970. It moves when the remaining
-    /// time jumps or the lead time changes.
+    /// time jumps or the lead time changes. A time that has passed means the notice went out.
     var scheduledFireAt: [String: Int] = [:]
 
     static func notificationId(serial: String, jobId: String) -> String {
@@ -171,7 +183,7 @@ struct ComingOff: Equatable {
                 calendar: calendar
             )
         case .paused, .offline:
-            action = pauseOrOffline(key: key, id: id)
+            action = pauseOrOffline(key: key, id: id, now: now)
         case .finished, .idle, .failed:
             action = complete(key: key, id: id)
         default:
@@ -223,14 +235,17 @@ struct ComingOff: Equatable {
         // Compared as a date: the delay shrinks with the clock, the fire time doesn't. The printer
         // counts in whole minutes, so a steady print wobbles by under one. Every lead time is at
         // least 5 minutes from the next, so changing it moves the date past `jumpS` too.
-        let fireAt = Int(now.timeIntervalSince1970.rounded()) + fireInS
+        let fireAt = Self.seconds(now) + fireInS
         let pending = phase[key] == .scheduled ? scheduledFireAt[key] : nil
+        let wentOut = self.wentOut(key, now: now)
 
         if fireInS == 0 {
             phase[key] = .done
             scheduledFireAt[key] = nil
-            // The notice already scheduled is due, or came: no second one.
-            if let pending, pending - fireAt <= Self.jumpS { return nil }
+            // It came: no second one.
+            if wentOut { return nil }
+            // It hasn't come. One on its way would come late and say too much is left (the time
+            // left dropped, or the printer's minutes ran fast), so this one comes now in its place.
             return ComingOffAction(
                 identifier: id,
                 cancelIds: [id],
@@ -242,7 +257,12 @@ struct ComingOff: Equatable {
             )
         }
 
-        if let pending, abs(pending - fireAt) <= Self.jumpS {
+        if wentOut {
+            // It came, and the printer still says more than the lead time: its minutes ran slow, or
+            // it paused. Only a print now far from the lead time gets it again. It stays scheduled,
+            // with its past time, so each report asks again.
+            if fireInS <= Self.againS { return nil }
+        } else if let pending, abs(pending - fireAt) <= Self.jumpS {
             return nil
         }
         phase[key] = .scheduled
@@ -258,14 +278,24 @@ struct ComingOff: Equatable {
         )
     }
 
-    private mutating func pauseOrOffline(key: String, id: String) -> ComingOffAction? {
-        if phase[key] == .done { return nil }
-        if phase[key] == .scheduled {
-            phase[key] = nil
-            scheduledFireAt[key] = nil
-            return ComingOffAction.cancelOnly(id)
-        }
-        return nil
+    /// A notice still to come is canceled until printing resumes. One that went out stays: there is
+    /// nothing to cancel, and forgetting it would send it again on resume.
+    private mutating func pauseOrOffline(key: String, id: String, now: Date) -> ComingOffAction? {
+        guard phase[key] == .scheduled, !wentOut(key, now: now) else { return nil }
+        phase[key] = nil
+        scheduledFireAt[key] = nil
+        return ComingOffAction.cancelOnly(id)
+    }
+
+    /// The notice scheduled for this job has fired. False for one saved without a fire time.
+    private func wentOut(_ key: String, now: Date) -> Bool {
+        guard phase[key] == .scheduled, let fireAt = scheduledFireAt[key] else { return false }
+        return fireAt <= Self.seconds(now)
+    }
+
+    /// Whole seconds since 1970, like `scheduledFireAt`.
+    private static func seconds(_ date: Date) -> Int {
+        Int(date.timeIntervalSince1970.rounded())
     }
 
     /// A job never seen printing has no notice to cancel, and is not marked done: the printer
