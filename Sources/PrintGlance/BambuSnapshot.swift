@@ -535,7 +535,7 @@ enum BambuPrint {
             externals = [vt]
         }
         for tray in externals {
-            guard var t = loadedTray(tray) else { continue }
+            guard var t = externalTray(tray) else { continue }
             let id = BambuJSON.intValue(tray["id"]) ?? 254
             t.id = "\(id)"
             switch (externals.count, id) {
@@ -558,6 +558,14 @@ enum BambuPrint {
         t.weight = BambuJSON.intValue(tray["tray_weight"]).flatMap { $0 > 0 ? $0 : nil }
         t.code = trayString(tray, "tray_id_name")
         t.spool = spoolSerial(tray["tray_uuid"])
+        return t
+    }
+
+    /// Nil for an empty holder: no filament and no color. The printer can't measure an external spool, so it has
+    /// no percent. Dual-nozzle printers send 0 for an empty holder, which read as a spool at 0%.
+    private static func externalTray(_ tray: [String: Any]) -> AMSTray? {
+        guard var t = loadedTray(tray), t.name != nil || t.color != nil else { return nil }
+        t.remain = nil
         return t
     }
 

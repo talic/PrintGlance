@@ -1,6 +1,6 @@
 # Testing PrintGlance
 
-The suite has two parts: **484 Swift tests** (XCTest, `Tests/PrintGlanceTests`) for the app, and **72 Python tests** (unittest, `Tests/Feed`) for the feed. Together they run in about 20 seconds and never touch the network (beyond loopback), Notification Center, this Mac's preferences, or a real printer. How the app works is in [ARCHITECTURE.md](ARCHITECTURE.md).
+The suite has two parts: **488 Swift tests** (XCTest, `Tests/PrintGlanceTests`) for the app, and **72 Python tests** (unittest, `Tests/Feed`) for the feed. Together they run in about 20 seconds and never touch the network (beyond loopback), Notification Center, this Mac's preferences, or a real printer. How the app works is in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Running
 
@@ -88,7 +88,7 @@ All in `Tests/PrintGlanceTests/Support`.
 |---|---|
 | Report parsing: state, Starting detection, stage words, progress, ETA, job label, temperatures, dual nozzle | `PrintDocTests`, `PrepareAmsHmsTests` |
 | Merge semantics (deltas, nested objects, job change) | `PrepareAmsHmsTests.testNestedObjectsMergeKeyByKey`, `PrintDocTests.testMergeClearsLayerOnNewJob`, `GlanceModelTests.testPartialReports…`, `…testANewJobDropsTheOldLayerCount` |
-| AMS slots, units, HT, external spools, humidity, filament names, colors | `PrepareAmsHmsTests`, `FilamentAlertTests`, `CardScreenTests.testIdle…` |
+| AMS slots, units, HT, external spools (no percent, an empty holder left out), humidity, filament names, colors | `PrepareAmsHmsTests` (`…testExternalSpoolsHaveNoPercentAndEmptyHoldersAreLeftOut`), `FilamentAlertTests`, `CardScreenTests.testIdle…` |
 | Online/offline/stale/grace/sleep | `BambuSnapshotTests`, `GlanceModelTests.testDroppedPrinterKeepsItsProgressThroughTheGrace`, `CardScreenTests.testOffline…` |
 | Menu bar title, icon, accessibility label | `PrintDocTests`, `CardScreenTests.testMenuBarItemReadsAsOneSentence`, `LayoutTests.testMenuBarTitleKeepsItsWidthAsThePercentGrows` |
 | Menu bar ranking and focus | `PrintDocTests.testDisplayRowRanksWhoNeedsYou`, `GlanceModelTests.testMenuBarShowsThePausedPrinter…`, `…testClickingAPrinterFocuses…`, `PanelScreenTests.testPrintingCardWithTheListAndSwitchingPrinters` |
@@ -103,7 +103,7 @@ All in `Tests/PrintGlanceTests/Support`.
 | Low filament and runout | `FilamentAlertTests`, `RunoutTrackerTests`, `GlanceModelTests.testLowFilament…`, `…testFallingSpool…`, `CardScreenTests.testRunoutLineUnderTheBar` |
 | Error codes, reasons, lookup URLs | `PrepareAmsHmsTests`, `BambuCodeListTests` (Bambu Studio's lists, made up in a scratch folder), `CardScreenTests.testPaused…`, `…testFailed`, `SecurityTests.testErrorLookupSendsOnlyTheModelPrefix`, `SecurityTests.testRandomErrorCodesNeverCrash` |
 | History, CSV, Clear History | `JobLogTests`, `GlanceModelTests.testFinishedPrintIsLogged…`, `…testClearingHistoryForgetsPastPrintsOnDisk`, `…testExportWritesCSV`, `PanelScreenTests` (History), `ShippingTests.testClearHistoryKeepsAPrintInProgress`, `LayoutTests.testHistoryScrollsInsteadOfGrowing` |
-| `printers.json` for other apps: entries, every printer Offline when none can be reached, failed writes logged once and retried, a missing folder made again | `PrinterFileTests`, `PrinterFileModelTests` |
+| `printers.json` for other apps: entries, a start only for a print seen from its start, no percent on an external spool and no entry for an empty holder, every printer Offline when none can be reached, failed writes logged once and retried, a missing folder made again | `PrinterFileTests` (`…testStartedAtOnlyWhenPrintGlanceSawThePrintBegin`, `…testExternalSpoolsHaveNoPercentAndAnEmptyHolderIsLeftOut`), `PrinterFileModelTests` (`…testOnlyAPrintSeenFromItsStartHasAStartTime`) |
 | The log's launch line | `ShippingTests.testLaunchLineNamesVersionBuildAndCopy` |
 | Update check | `AppUpdateTests`, `UpdateCheckTests`, `SecurityTests.testUpdate…` |
 | Installing an update | `AppInstallerTests`, `UpdateCheckTests.testDownload…`, `PanelScreenTests.testUpdateAvailable…`, `…testAReleaseSignedWithAnotherKey…`, `SecurityTests.testInstallTrustsOnlyTheShippedSigningKey` |

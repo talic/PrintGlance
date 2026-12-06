@@ -90,6 +90,7 @@ enum PrintState: Equatable, Sendable, ExpressibleByStringLiteral {
 struct AMSTray: Codable, Equatable, Sendable, Identifiable {
     var id: String
     var name: String?
+    /// Percent left, when the AMS reports it. Nil for an external spool, which the printer can't measure.
     var remain: Int?
     var color: String?
     /// The printer's name for the slot: A1…D4, HT-A, External, External L/R.

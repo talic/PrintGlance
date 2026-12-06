@@ -148,8 +148,9 @@ final class CardScreenTests: XCTestCase {
             XCTAssertTrue(s.has(header), header)
         }
         XCTAssertTrue(s.has("HT-A · PLA Matte  80%"))
-        XCTAssertTrue(s.has("External R · TPU 95A  30%"))
-        XCTAssertTrue(s.has("External L · PLA Basic  95%"))
+        XCTAssertTrue(s.has("External R · TPU 95A"), "no percent: the printer can't measure an external spool")
+        XCTAssertTrue(s.has("External L · PLA Basic"))
+        XCTAssertFalse(s.texts.contains { $0.hasPrefix("External") && $0.hasSuffix("%") }, "\(s.texts)")
     }
 
     func testOfflineKeepsWhatItLastKnew() throws {

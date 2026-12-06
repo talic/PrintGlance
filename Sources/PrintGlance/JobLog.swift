@@ -18,11 +18,17 @@ struct JobLogRow: Codable, Equatable, Sendable, Identifiable {
     /// seen part-way through, whose `startAt` is only when PrintGlance noticed it. Nil on older rows.
     var sawStart: Bool? = nil
 
+    /// `startAt`, only when PrintGlance saw the job begin. Nil for a print first seen part-way through.
+    /// Older rows, which didn't record it, keep their start.
+    var seenStartAt: Date? {
+        sawStart == false ? nil : startAt
+    }
+
     /// How long the print took, only when PrintGlance saw both ends. A print first seen part-way
     /// through would read short. Older rows, which didn't record it, keep their duration.
     var duration: TimeInterval? {
-        guard let endedAt, sawStart != false else { return nil }
-        return max(0, endedAt.timeIntervalSince(startAt))
+        guard let endedAt, let seenStartAt else { return nil }
+        return max(0, endedAt.timeIntervalSince(seenStartAt))
     }
 
     var id: String {
