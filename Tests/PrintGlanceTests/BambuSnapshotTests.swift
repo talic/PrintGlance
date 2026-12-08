@@ -68,4 +68,128 @@ final class BambuSnapshotTests: XCTestCase {
         s.didWake(now: t0 + 600)
         XCTAssertFalse(s.isOnline(now: t0 + 600))
     }
+
+    // MARK: - HMS messages that were already showing
+
+    /// Bambu lists it with no description. The owner's printers both showed it all through their prints (2026-12).
+    private let standing: [String: Any] = ["attr": 0x0500_0200, "code": 0x0003_000A]
+    private let runout: [String: Any] = ["attr": 0x0700_2000, "code": 0x0002_0001]
+
+    /// The row after these reports, each at `t0` plus its seconds.
+    private func row(_ reports: [(TimeInterval, [String: Any])], snapshot: BambuSnapshot? = nil) -> Printer {
+        let s = snapshot ?? BambuSnapshot(printerID: "x2d", name: "X2D")
+        for (at, print) in reports { s.ingest(["print": print], now: t0 + at) }
+        return s.printer(now: t0 + (reports.last?.0 ?? 0))
+    }
+
+    /// Printing for ten minutes with the standing message listed.
+    private var printing: [(TimeInterval, [String: Any])] {
+        [(0, Report.running().merging(["hms": [standing]])), (600, Report.running(percent: 60))]
+    }
+
+    /// The owner's report: a pause made by hand blamed the message both printers always show. Through the same steps
+    /// as `GlanceModel`: the row, then notices and History.
+    func testAMessageThatStoodThroughThePrintDoesNotExplainAManualPause() {
+        let s = BambuSnapshot(printerID: "x2d", name: "X2D")
+        var notify = PrintNotify(prefs: .default)
+        var log = JobLog()
+        func pass(_ at: TimeInterval, _ print: [String: Any]) -> PrintNotifyOutcome {
+            let printer = row([(at, print)], snapshot: s)
+            log.observe(printers: [printer], now: t0 + at)
+            return notify.observe(GlanceContent(result: .doc(PrintDoc(v: 1, focusId: "x2d", printers: [printer]))))
+        }
+        for (at, print) in printing { _ = pass(at, print) }
+        let pause = pass(660, ["gcode_state": "PAUSE"])
+        XCTAssertEqual(pause.alert?.title, "X2D paused")
+        XCTAssertEqual(pause.alert?.body, "The printer reported no problem. It was probably paused on the printer or in an app.")
+        XCTAssertNil(pause.alert?.code, "no code, so no Look Up")
+        let paused = s.printer(now: t0 + 660)
+        XCTAssertNil(paused.hmsCode)
+        XCTAssertEqual(GlanceContent.codeLines(paused), [], "the card says No error reported.")
+        XCTAssertEqual(log.rows.first?.pauses, [""], "History saves no code")
+    }
+
+    func testAMessageThatCameWithThePauseStillLeads() {
+        let paused = row(printing + [(660, ["gcode_state": "PAUSE", "hms": [runout]])])
+        XCTAssertEqual(paused.hmsCode, "0700-2000-0002-0001")
+        XCTAssertEqual(GlanceContent.stopNoticeBody(paused), "Filament ran out in AMS A, slot 1.")
+    }
+
+    /// The printer can list the message a report or two before it says PAUSE.
+    func testAMessageListedInTheMinuteBeforeThePauseStillLeads() {
+        let paused = row(printing + [(620, Report.running(percent: 61).merging(["hms": [runout]])), (660, ["gcode_state": "PAUSE"])])
+        XCTAssertEqual(paused.hmsCode, "0700-2000-0002-0001")
+    }
+
+    func testANewMessageBehindAStandingOneIsTheOnePicked() {
+        let paused = row(printing + [(660, ["gcode_state": "PAUSE", "hms": [standing, runout]])])
+        XCTAssertEqual(paused.hmsCode, "0700-2000-0002-0001")
+    }
+
+    func testAPrintErrorBesideAStandingMessageGivesTheReason() {
+        let paused = row(printing + [(660, ["gcode_state": "PAUSE", "print_error": 0x0300_8003])])
+        XCTAssertNil(paused.hmsCode)
+        XCTAssertEqual(GlanceContent.leadErrorCode(paused), "0300-8003")
+        XCTAssertEqual(GlanceContent.stopNoticeBody(paused), "The camera spotted what looks like spaghetti.")
+    }
+
+    func testAFailureWithOnlyAStandingMessageDidNotSayWhy() {
+        let failed = row(printing + [(660, ["gcode_state": "FAILED"])])
+        XCTAssertNil(failed.hmsCode)
+        XCTAssertEqual(GlanceContent.stopNoticeBody(failed), "The printer didn't say why.")
+    }
+
+    /// PrintGlance started, or connected again with a new address or code, while the printer was stopped: it can't
+    /// tell a standing message from a new one, so it shows the first, as before.
+    func testAPrinterFirstSeenStoppedShowsItsFirstMessage() {
+        XCTAssertEqual(row([(0, ["gcode_state": "PAUSE", "hms": [standing, runout]])]).hmsCode, "0500-0200-0003-000A")
+        XCTAssertEqual(row([(0, ["gcode_state": "FAILED", "hms": [standing]])]).hmsCode, "0500-0200-0003-000A")
+    }
+
+    /// The link drops every few minutes; the snapshot, and what it knows, stays.
+    func testWhatStoodSurvivesAReconnect() {
+        let s = BambuSnapshot(printerID: "x2d", name: "X2D")
+        _ = row(printing, snapshot: s)
+        s.connectionLost(now: t0 + 620)
+        XCTAssertNil(row([(640, Report.running(percent: 61).merging(["hms": [standing]])), (700, ["gcode_state": "PAUSE"])], snapshot: s).hmsCode)
+    }
+
+    /// A message that came with a pause and stayed through the resume stands from the resume on.
+    func testAMessageLeftFromAPauseStandsAfterTheResume() {
+        let s = BambuSnapshot(printerID: "x2d", name: "X2D")
+        XCTAssertEqual(row(printing + [(660, ["gcode_state": "PAUSE", "hms": [runout]])], snapshot: s).hmsCode, "0700-2000-0002-0001")
+        XCTAssertNil(row([(700, Report.running(percent: 62)), (800, ["gcode_state": "PAUSE"])], snapshot: s).hmsCode)
+    }
+
+    /// A message that stood on an idle or finished printer stands from the new print's first report, so a pause seconds
+    /// into the print (by hand, or NCC-1701's own one about a minute in) doesn't blame it.
+    func testAMessageStandingBeforeAPrintStandsFromItsStart() {
+        for before in ["IDLE", "FINISH"] {
+            let early = row([
+                (0, ["gcode_state": before, "hms": [standing]]),
+                (600, Report.running(percent: 0, task: "t2")),
+                (610, Report.state("PAUSE", task: "t2")),
+            ])
+            XCTAssertNil(early.hmsCode, before)
+            XCTAssertEqual(GlanceContent.stopNoticeBody(early), "The printer reported no problem. It was probably paused on the printer or in an app.", before)
+        }
+    }
+
+    /// The failure's own code was never noted while failed, so if it's still listed it is new when the next print
+    /// starts. A message that stood before the failure keeps its time.
+    func testAfterAFailureItsOwnCodeIsNewAgainAndAStandingOneIsNot() {
+        /// Fails with both listed, then pauses 30 s into the next print with `next` listed.
+        func pauseAfterAFailure(_ next: [[String: Any]]) -> Printer {
+            let s = BambuSnapshot(printerID: "x2d", name: "X2D")
+            XCTAssertEqual(row(printing + [(660, ["gcode_state": "FAILED", "hms": [standing, runout]])], snapshot: s).hmsCode, "0700-2000-0002-0001")
+            return row([(2000, Report.running(percent: 0, task: "t2").merging(["hms": next])), (2030, Report.state("PAUSE", task: "t2"))], snapshot: s)
+        }
+        XCTAssertEqual(pauseAfterAFailure([standing, runout]).hmsCode, "0700-2000-0002-0001", "the failure's code, still listed, is new again")
+        XCTAssertNil(pauseAfterAFailure([standing]).hmsCode, "the standing one kept its time from before the failure")
+    }
+
+    func testRepeatedMessagesDoNotTrap() {
+        let paused = row([(0, Report.running().merging(["hms": [standing, standing, runout]])), (100, ["gcode_state": "PAUSE"])])
+        XCTAssertNil(paused.hmsCode)
+    }
 }

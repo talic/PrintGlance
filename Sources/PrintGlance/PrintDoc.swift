@@ -148,7 +148,8 @@ struct Printer: Codable, Equatable, Sendable {
     /// First AMS unit's humidity index 1–5. Kept for the feed format; the card reads `amsUnits`.
     var humidity: Int? = nil
     var amsUnits: [AMSUnit]? = nil
-    /// First HMS code as AAAA-BBBB-CCCC-DDDD.
+    /// First HMS code as AAAA-BBBB-CCCC-DDDD. Paused or failed, once PrintGlance heard the printer in another state
+    /// first, the first one that wasn't already showing a minute before the stop, else nil (`BambuSnapshot.printer`).
     var hmsCode: String? = nil
     /// Non-zero `print_error` as AAAA-BBBB, the form Bambu Studio shows.
     var printError: String? = nil

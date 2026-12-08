@@ -221,6 +221,14 @@ final class ShippingTests: XCTestCase {
         XCTAssertEqual(alert?.body, "Filament ran out in AMS A, slot 2.")
     }
 
+    func testAStopIsntBlamedOnAStandingMessageAsTheREADMESays() throws {
+        try readme(contains: "A message the printer was already showing a minute or more before it paused isn't taken as the reason")
+        XCTAssertEqual(BambuPrint.standingAfter, 60)
+        try readme(contains: "With no code, a paused print reads **The printer reported no problem. It was probably paused on the printer or in an app.**")
+        XCTAssertEqual(GlanceContent.stopNoticeBody(Printer(id: "x2d", name: "X2D", state: "PAUSE")),
+                       "The printer reported no problem. It was probably paused on the printer or in an app.")
+    }
+
     func testMenuBarRankingReadsAsTheREADMEListsIt() throws {
         try readme(contains: "3. A printer that lost its connection during a print\n4. A failed printer\n5. A finished or canceled printer")
         try readme(contains: "7. A printer that is probably switched off: it wasn't printing when PrintGlance last heard from it, or it hasn't answered since PrintGlance started")

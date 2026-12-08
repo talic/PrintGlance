@@ -461,7 +461,7 @@ enum BambuPrint {
             trays: slots,
             humidity: amsHumidity(printObj),
             amsUnits: { let u = amsUnits(printObj); return u.isEmpty ? nil : u }(),
-            hmsCode: firstHMSCode(printObj),
+            hmsCode: hmsCodes(printObj).first,
             printError: printErrorCode(printObj["print_error"])
         )
         if !online, let lastReportAt {
@@ -614,24 +614,30 @@ enum BambuPrint {
         return hex
     }
 
-    static func firstHMSCode(_ printObj: [String: Any]) -> String? {
-        guard let items = BambuJSON.array(printObj["hms"]) else { return nil }
-        for item in items {
-            guard let d = BambuJSON.dict(item) else { continue }
+    /// Every HMS message in the report, in the printer's order, as AAAA-BBBB-CCCC-DDDD. Zero entries are skipped.
+    static func hmsCodes(_ printObj: [String: Any]) -> [String] {
+        (BambuJSON.array(printObj["hms"]) ?? []).compactMap { item in
+            guard let d = BambuJSON.dict(item) else { return nil }
             let attrN = BambuJSON.intValue(d["attr"]) ?? 0
             let codeN = BambuJSON.intValue(d["code"]) ?? 0
-            if attrN == 0, codeN == 0 { continue }
+            if attrN == 0, codeN == 0 { return nil }
             let attr = UInt32(truncatingIfNeeded: attrN)
             let code = UInt32(truncatingIfNeeded: codeN)
-            return String(
-                format: "%04X-%04X-%04X-%04X",
-                attr >> 16,
-                attr & 0xFFFF,
-                code >> 16,
-                code & 0xFFFF
-            )
+            return String(format: "%04X-%04X-%04X-%04X", attr >> 16, attr & 0xFFFF, code >> 16, code & 0xFFFF)
         }
-        return nil
+    }
+
+    /// An HMS message the printer showed this long before a pause or failure was there already, so it doesn't explain it.
+    static let standingAfter: TimeInterval = 60
+
+    /// The HMS code that explains a pause or failure: the first one that wasn't already showing `standingAfter` before
+    /// the stop. A printer can list the message a report or two before it pauses, so one first seen in that last minute
+    /// still counts. `firstSeen` holds when each code was first seen while the printer wasn't paused or failed.
+    static func stopHMSCode(_ codes: [String], firstSeen: [String: Date], stoppedAt: Date) -> String? {
+        codes.first { code in
+            guard let seen = firstSeen[code] else { return true }
+            return stoppedAt.timeIntervalSince(seen) < standingAfter
+        }
     }
 }
 
@@ -643,6 +649,11 @@ final class BambuSnapshot {
     /// Online while `now` is before this. Nil until the first report.
     /// `.distantFuture` means frozen online while the Mac sleeps.
     private var trustedUntil: Date?
+    /// When each HMS code in the report was first seen while the printer wasn't paused or failed. Nil until this snapshot
+    /// hears the printer in another state, so a printer first seen paused or failed shows every code.
+    private var hmsSeen: [String: Date]?
+    /// When the printer paused or failed, if this snapshot heard it in another state first.
+    private var stoppedAt: Date?
 
     init(printerID: String, name: String) {
         self.printerID = printerID
@@ -654,6 +665,24 @@ final class BambuSnapshot {
         BambuPrint.merge(&printObj, incoming: incoming)
         lastReportAt = now
         trustedUntil = now + BambuPrint.staleAfter
+        noteHMS(now: now)
+    }
+
+    /// Keeps when each HMS message first showed while the printer wasn't paused or failed, so one that was already there
+    /// doesn't explain a later pause or failure, even one early in a print. `hms` arrives as the whole list and replaces
+    /// the last one, so codes that left it are dropped. A code that came with a stop isn't noted during it, so it counts
+    /// as new from the next report after it. The snapshot outlives a reconnect, and so does this.
+    private func noteHMS(now: Date) {
+        switch PrintState(BambuJSON.stringValue(printObj["gcode_state"]) ?? "") {
+        case .paused, .failed:
+            if hmsSeen != nil, stoppedAt == nil { stoppedAt = now }
+        default:
+            // ponytail: a code that cleared and came back while the link was down keeps its old time. Drop `hmsSeen`
+            // when a link stays down for minutes if that ever hides the real reason for a stop.
+            let seen = hmsSeen ?? [:]
+            hmsSeen = Dictionary(BambuPrint.hmsCodes(printObj).map { ($0, seen[$0] ?? now) }) { first, _ in first }
+            stoppedAt = nil
+        }
     }
 
     /// Stays online for `offlineGrace` unless a report arrives first. Also ends a sleep freeze.
@@ -677,8 +706,11 @@ final class BambuSnapshot {
         return now < trustedUntil
     }
 
+    /// The row. Once the printer was heard in a state other than paused or failed, a paused or failed row's HMS code
+    /// skips the messages that were already showing (`BambuPrint.stopHMSCode`), so the card, notices, History, and
+    /// `printers.json` don't blame one.
     func printer(now: Date = Date()) -> Printer {
-        BambuPrint.row(
+        var row = BambuPrint.row(
             id: printerID,
             name: name.isEmpty ? "Printer" : name,
             printObj: printObj,
@@ -686,6 +718,10 @@ final class BambuSnapshot {
             lastReportAt: lastReportAt,
             now: now
         )
+        if let hmsSeen, let stoppedAt {
+            row.hmsCode = BambuPrint.stopHMSCode(BambuPrint.hmsCodes(printObj), firstSeen: hmsSeen, stoppedAt: stoppedAt)
+        }
+        return row
     }
 
     /// One row per complete saved printer, in saved order. A row in `cached` is used as it is.

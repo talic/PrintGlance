@@ -181,7 +181,7 @@ final class SecurityTests: XCTestCase {
             let groups = (0..<rng.pick([1, 2, 3, 4, 5])).map { _ in String(rng.next() & 0x1_FFFF, radix: 16) }
             _ = GlanceContent.errorReason(code: groups.joined(separator: rng.pick(["-", "--", " ", ""])))
             _ = BambuPrint.printErrorCode(Int64(bitPattern: rng.next()))
-            _ = BambuPrint.firstHMSCode(["hms": [["attr": Int64(bitPattern: rng.next()), "code": Int64(bitPattern: rng.next())]]])
+            _ = BambuPrint.hmsCodes(["hms": [["attr": Int64(bitPattern: rng.next()), "code": Int64(bitPattern: rng.next())]]])
         }
         XCTAssertNil(GlanceContent.errorReason(code: "ZZZZ-0000"))
         XCTAssertNil(GlanceContent.errorReason(code: ""))
