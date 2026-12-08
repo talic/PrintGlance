@@ -259,7 +259,7 @@ struct PrintNotify {
             body = "Ready to take off the plate."
         case .fail, .pause:
             title = kind == .fail ? "\(name) failed" : "\(name) paused"
-            body = GlanceContent.leadErrorCode(row).map(GlanceContent.errorLine(code:)) ?? "The printer didn't say why."
+            body = GlanceContent.stopNoticeBody(row)
         case .offline:
             title = "Lost connection to \(name)"
             subtitle = ""
