@@ -801,10 +801,13 @@ final class GlanceModel: ObservableObject {
             )
             parsedRows = Dictionary(doc.printers.map { ($0.id, $0) }) { first, _ in first }
             // After the cache, so a reused row follows its link. Only the link knows a rejected code, or a printer that
-            // took the connection but sent no state, which tell a real problem from a printer switched off.
+            // took the connection but sent no state even when asked again, which tell a real problem from a printer
+            // switched off.
             for i in doc.printers.indices where doc.printers[i].printState == .offline {
                 let id = doc.printers[i].id
-                if let link = links[id], link.handshake, !link.snapshot.hasState {
+                if let link = links[id],
+                   Pushall.awaitingState(handshake: link.handshake, hasState: link.snapshot.hasState, asks: link.asks)
+                {
                     // CONNACK this session: the code is right and the printer is on, whatever the link last failed with.
                     doc.printers[i].awaitingState = true
                 } else if case let .failed(reason) = linkStatus[id], GlanceCopy.codeRejected(reason) {

@@ -108,6 +108,17 @@ final class BambuSnapshotTests: XCTestCase {
         XCTAssertFalse(again(1, after: -60), "a clock that went back waits")
     }
 
+    /// The card names the problem only once the printer has been asked again: every connect and wake passes through
+    /// CONNACK without a state for a moment.
+    func testTheCardSaysNoStateOnlyAfterAskingAgain() {
+        XCTAssertFalse(Pushall.awaitingState(handshake: true, hasState: false, asks: 1), "between CONNACK and the report")
+        XCTAssertTrue(Pushall.awaitingState(handshake: true, hasState: false, asks: 2), "asked again, still nothing")
+        XCTAssertTrue(Pushall.awaitingState(handshake: true, hasState: false, asks: 9))
+        XCTAssertFalse(Pushall.awaitingState(handshake: true, hasState: true, asks: 9), "it sent its state")
+        XCTAssertFalse(Pushall.awaitingState(handshake: false, hasState: false, asks: 9), "the link is down")
+        XCTAssertFalse(Pushall.awaitingState(handshake: true, hasState: false, asks: 0))
+    }
+
     // MARK: - HMS messages that were already showing
 
     /// Bambu lists it with no description. The owner's printers both showed it all through their prints (2026-12).

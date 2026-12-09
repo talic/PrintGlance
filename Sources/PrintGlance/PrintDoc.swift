@@ -167,8 +167,9 @@ struct Printer: Codable, Equatable, Sendable {
     /// Offline only: the printer answered and refused the access code. `GlanceModel` sets it from the link,
     /// so the card, list, and menu bar can tell it from a printer that is switched off.
     var codeRejected: Bool? = nil
-    /// Offline only: the printer took the connection in this session (CONNACK) but hasn't sent its state.
-    /// `GlanceModel` sets it from the link, so the card doesn't call a printer it is talking to switched off.
+    /// Offline only: the printer took the connection in this session (CONNACK) but hasn't sent its state, even when
+    /// asked again (`Pushall.awaitingState`). `GlanceModel` sets it from the link, so the card doesn't call a printer
+    /// it is talking to switched off.
     var awaitingState: Bool? = nil
 
     var printState: PrintState { PrintState(state) }

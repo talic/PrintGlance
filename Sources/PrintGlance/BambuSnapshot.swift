@@ -783,4 +783,11 @@ enum Pushall {
         let gap = asks <= retryGaps.count ? retryGaps[asks - 1] : retryEvery
         return now.timeIntervalSince(lastAskAt) >= gap
     }
+
+    /// Whether the row says the printer took the connection but sent no state (`Printer.awaitingState`): only once it
+    /// has been asked again (`asks` above 1, 10 to 15 s after CONNACK). Every connect and wake passes through CONNACK
+    /// without a state for a moment, and a healthy printer must look as it always did then.
+    static func awaitingState(handshake: Bool, hasState: Bool, asks: Int) -> Bool {
+        handshake && !hasState && asks > 1
+    }
 }

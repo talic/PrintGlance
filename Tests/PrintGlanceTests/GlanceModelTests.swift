@@ -350,18 +350,54 @@ final class GlanceModelTests: XCTestCase {
         XCTAssertTrue(links.flatMap(\.publishes).allSatisfy { $0.payload == pushall })
     }
 
+    /// Every connect and wake passes through CONNACK without a state for a moment. A healthy printer looks exactly as it
+    /// did before asking again existed: its row and the menu bar don't move until its report.
+    func testAHealthyPrinterLooksAsBeforeBetweenConnackAndItsReport() throws {
+        let h = ModelHarness(self)
+        let links = h.add(p1s, x2d)
+        links[1].answer()
+        let menuBar = h.model.strip
+        let before = try XCTUnwrap(h.row(p1s.serial))
+        XCTAssertEqual(GlanceContent.strip(row: before).systemImage, "powersleep")
+
+        links[0].accept()
+        XCTAssertEqual(h.row(p1s.serial), before, "a CONNACK alone changes nothing on its row")
+        XCTAssertEqual(h.model.strip, menuBar, "the menu bar stays on the idle printer")
+        h.model.tick(now: Date() + 5)
+        XCTAssertEqual(h.row(p1s.serial), before)
+        XCTAssertEqual(h.model.strip, menuBar)
+
+        links[0].report(Report.state("IDLE"))
+        XCTAssertEqual(h.row(p1s.serial)?.state, "IDLE")
+        for hours in [1.0, 24] { h.model.tick(now: Date() + hours * 3600) }
+        XCTAssertNil(h.row(p1s.serial)?.awaitingState)
+        XCTAssertEqual(links[0].publishes.map(\.payload), [pushall], "asked once, as before")
+    }
+
     /// A colleague's A1 mini showed Offline, "switched off", for good. Connected but with no state there is nothing
-    /// to show, so it still reads Offline, but it says why and asks to be looked at.
+    /// to show, so it still reads Offline, but once it has been asked again it says why and asks to be looked at.
+    /// Until then it looks as it always did, since every connect passes through CONNACK without a state.
     func testAConnectedPrinterThatSendsNoStateIsNotCalledSwitchedOff() throws {
         let h = ModelHarness(self)
         let links = h.add(p1s, x2d)
         links[1].answer()
         let switchedOff = "It may be switched off. If it's on, check Wi-Fi and the IP address."
         XCTAssertEqual(GlanceCopy.offlineDetail(h.row(p1s.serial), reason: h.model.disconnectReason(for: p1s.serial)), switchedOff, "not reached yet")
+        let menuBar = h.model.strip
 
         links[0].accept()
-        XCTAssertEqual(h.row(p1s.serial)?.awaitingState, true, "a CONNACK says the printer is on")
+        let start = Date()
         links[0].report(["wifi_signal": "-52dBm"])
+        h.model.tick(now: start + 5)
+        let waiting = try XCTUnwrap(h.row(p1s.serial))
+        XCTAssertNil(waiting.awaitingState, "not asked again yet: as before")
+        XCTAssertEqual(GlanceContent.strip(row: waiting).systemImage, "powersleep")
+        XCTAssertEqual(GlanceCopy.offlineDetail(waiting, reason: h.model.disconnectReason(for: p1s.serial)), switchedOff)
+        XCTAssertEqual(h.doc?.displayRow()?.id, x2d.serial)
+        XCTAssertEqual(h.model.strip, menuBar, "the menu bar keeps the idle printer")
+
+        h.model.tick(now: start + 10)
+        XCTAssertEqual(links[0].publishes.count, 2, "asked again")
         let row = try XCTUnwrap(h.row(p1s.serial))
         XCTAssertEqual(row.state, "OFFLINE", "no state to show")
         XCTAssertEqual(row.awaitingState, true)

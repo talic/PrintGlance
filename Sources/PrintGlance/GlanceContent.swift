@@ -236,7 +236,8 @@ struct GlanceContent: Equatable, Sendable {
         case lost
         /// It answered and refused the access code.
         case codeRejected
-        /// It took the connection but hasn't sent its state, so there is nothing to show yet. Not switched off.
+        /// It took the connection but hasn't sent its state, even when asked again, so there is nothing to show. Not
+        /// switched off.
         case awaitingState
         /// Idle, finished, failed, or canceled when last heard from, or never reached: most likely switched off.
         case switchedOff
