@@ -27,7 +27,7 @@ Preconditions:
 
 - **Pick a printer.** Run `.cursor/skills/verify-printglance/verify-printglance.sh drive add-a-printer`. `SetupScreenTests/testFoundPrintersArePickedAndAddedOnesAreNot` exits 0. The Office X1C row is disabled and its label ends with Added. Pressing Garage P1S, P1S · 192.0.2.20 fills the name Garage P1S. Connect stays disabled until the access code is typed.
 - **Access code length.** The same drive runs `SetupScreenTests/testTypingTheAccessCodeEnablesConnectAndHintsAtItsLength`. After a short code, the card contains Access codes are usually 8 characters. and Connect is enabled. After 8 characters, that hint is gone.
-- **Connect.** The same drive runs `SetupScreenTests/testConnectingWelcomesAfterThePrinterAnswers`. After Connect, the card contains Connecting to X2D…. After the fake printer accepts, the text is Connected, PrintGlance is in your menu bar. Click it to see your print. Open at login starts on. The test turns it off before Done. Done runs the close action.
+- **Connect.** The same drive runs `SetupScreenTests/testConnectingWelcomesAfterThePrinterAnswers`. After Connect, the card contains Connecting to X2D…. After the fake printer accepts, the texts are "Connected", "PrintGlance is in your menu bar. Click it to see your print.", and "To keep the icon in view, hold Command and drag it to the right." Open at login starts on. The test turns it off before Done. Done runs the close action.
 - **Rejected code.** Run `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test --filter 'SetupScreenTests/testFailureSaysWhyAndOffersTryAgain$'`. The card contains The access code was rejected. Check it on the printer: Settings, then LAN or Network. and Try Again is enabled.
 
 ## Gotchas

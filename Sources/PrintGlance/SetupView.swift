@@ -307,6 +307,9 @@ struct SetupView: View {
                 .font(.headline)
             Text("PrintGlance is in your menu bar. Click it to see your print.")
                 .fixedSize(horizontal: false, vertical: true)
+            Text(GlanceCopy.keepIconInView)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             Toggle("Open at login", isOn: $flow.openAtLogin)
                 .disabled(flow.loginNeedsApproval)
             if flow.loginNeedsApproval {
