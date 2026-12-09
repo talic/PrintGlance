@@ -4,6 +4,9 @@ import UniformTypeIdentifiers
 
 struct GlanceView: View {
     @ObservedObject var model: GlanceModel
+    /// In `CardWindow`, not the menu bar panel. A window becomes key each time it's clicked, so there the card
+    /// resets when the window opens (`CardWindow` makes a new view each time), not each time it becomes key.
+    var inWindow = false
     @State private var openAtLogin = LoginItem.isEnabled
     @State private var showHistory = false
     /// The printer clicked in the list, for this visit only. Each open starts on the menu bar's printer,
@@ -47,12 +50,20 @@ struct GlanceView: View {
             }
         }
         .background(PanelOpened {
-            selectedId = model.takePendingSelection()
-            showHistory = false
-            openAtLogin = LoginItem.isEnabled
-            model.refreshNotificationStatus()
-            model.forgetUpdateCheck()
+            if !inWindow { opened() }
         })
+        .onAppear {
+            if inWindow { opened() }
+        }
+    }
+
+    /// Each visit starts on the menu bar's printer (or a clicked notification's), with History shut.
+    private func opened() {
+        selectedId = model.takePendingSelection()
+        showHistory = false
+        openAtLogin = LoginItem.isEnabled
+        model.refreshNotificationStatus()
+        model.forgetUpdateCheck()
     }
 
     private var header: some View {
