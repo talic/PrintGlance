@@ -69,6 +69,45 @@ final class BambuSnapshotTests: XCTestCase {
         XCTAssertFalse(s.isOnline(now: t0 + 600))
     }
 
+    // MARK: - A printer that sends no state
+
+    /// A1 and P1 printers send their state in the full report `pushall` asks for, then only what changed.
+    func testDeltasWithoutAStateKeepTheLastOne() {
+        let s = BambuSnapshot(printerID: "a1", name: "A1 mini")
+        s.ingest(["print": ["wifi_signal": "-52dBm"]], now: t0)
+        XCTAssertFalse(s.hasState, "a delta before the full report says nothing about the state")
+        XCTAssertEqual(s.printer(now: t0).state, "OFFLINE")
+        XCTAssertNil(s.printer(now: t0).lastSeen, "online, so no last update")
+
+        s.ingest(["print": Report.state("IDLE").merging(["mc_percent": 0])], now: t0 + 1)
+        for (at, delta) in [(2.0, ["wifi_signal": "-50dBm"]), (60, ["mc_percent": 0]), (110, ["nozzle_temper": 24])] as [(TimeInterval, [String: Any])] {
+            s.ingest(["print": delta], now: t0 + at)
+            XCTAssertTrue(s.hasState)
+            XCTAssertEqual(s.printer(now: t0 + at).state, "IDLE", "a delta keeps the state at \(at) s")
+        }
+        XCTAssertFalse(BambuSnapshot(printerID: "a1", name: "").hasState)
+        s.ingest(["print": ["gcode_state": ""]], now: t0 + 120)
+        XCTAssertFalse(s.hasState, "an empty state is no state, as the row reads it")
+    }
+
+    func testAskingAgainBacksOffAndStopsOnceTheStateArrives() {
+        XCTAssertEqual(Pushall.payload, Data(#"{"pushing":{"command":"pushall","sequence_id":"0"}}"#.utf8))
+        XCTAssertEqual(Pushall.topic(serial: "0309DA000000001"), "device/0309DA000000001/request")
+
+        func again(_ asks: Int, after seconds: TimeInterval, hasState: Bool = false) -> Bool {
+            Pushall.asksAgain(hasState: hasState, asks: asks, lastAskAt: t0, now: t0 + seconds)
+        }
+        // About 10 s after the first ask, then 30, 60, 120 s, then every 5 minutes.
+        for (asks, gap) in [(1, 10.0), (2, 30), (3, 60), (4, 120), (5, 300), (6, 300), (40, 300)] as [(Int, TimeInterval)] {
+            XCTAssertFalse(again(asks, after: gap - 1), "not yet after ask \(asks)")
+            XCTAssertTrue(again(asks, after: gap), "ask \(asks) waits \(gap) s")
+            XCTAssertFalse(again(asks, after: 3600, hasState: true), "a printer that sent its state is never asked again")
+        }
+        XCTAssertFalse(again(0, after: 3600), "the first ask is CONNACK's, not the tick's")
+        XCTAssertFalse(Pushall.asksAgain(hasState: false, asks: 1, lastAskAt: nil, now: t0 + 3600), "no CONNACK this session")
+        XCTAssertFalse(again(1, after: -60), "a clock that went back waits")
+    }
+
     // MARK: - HMS messages that were already showing
 
     /// Bambu lists it with no description. The owner's printers both showed it all through their prints (2026-12).

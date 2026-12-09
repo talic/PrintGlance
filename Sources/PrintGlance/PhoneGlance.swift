@@ -82,10 +82,11 @@ enum PrinterFetch {
             let once = Once(done)
             client.onConnect = {
                 client.subscribe("device/\(p.serial)/report")
-                client.publish(
-                    topic: "device/\(p.serial)/request",
-                    payload: Data(#"{"pushing":{"command":"pushall","sequence_id":"0"}}"#.utf8)
-                )
+                let ask = { client.publish(topic: Pushall.topic(serial: p.serial), payload: Pushall.payload) }
+                ask()
+                // A printer that missed that ask sends no state until asked again (an idle A1 or P1 sends it only
+                // in a full report), so the timer asks once more half way through the wait.
+                once.askAgain = ask
             }
             client.onMessage = { _, data in
                 guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
@@ -99,7 +100,10 @@ enum PrinterFetch {
             client.onDisconnect = { once.finish(.failed($0)) }
             // Before `connect`, so a client that answers at once still cancels it.
             once.timer = Task { @MainActor in
-                try? await Task.sleep(for: timeout)
+                try? await Task.sleep(for: timeout / 2)
+                if Task.isCancelled { return }
+                once.askAgain?()
+                try? await Task.sleep(for: timeout / 2)
                 if !Task.isCancelled { once.finish(.failed("connect timed out")) }
             }
             client.connect(
@@ -139,6 +143,8 @@ enum PrinterFetch {
     private final class Once {
         private var done: CheckedContinuation<Outcome, Never>?
         var timer: Task<Void, Never>?
+        /// Sends `pushall` again; set at CONNACK, and called by the timer half way through the wait.
+        var askAgain: (() -> Void)?
         init(_ done: CheckedContinuation<Outcome, Never>) { self.done = done }
         func finish(_ outcome: Outcome) {
             timer?.cancel()

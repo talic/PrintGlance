@@ -163,6 +163,12 @@ final class PrintDocTests: XCTestCase {
         for last in ["IDLE", "FINISH", "FAILED", nil] {
             XCTAssertEqual(kind(last), .switchedOff, last ?? "never reached")
         }
+        row.awaitingState = true
+        XCTAssertEqual(kind(nil), .awaitingState, "connected, but no state")
+        XCTAssertEqual(GlanceContent.strip(row: row).systemImage, "wifi.slash", "something to look at")
+        XCTAssertEqual(GlanceContent.strip(row: row).accessibilityLabel, "X2D, offline")
+        XCTAssertEqual(GlanceContent.listDetail(row), "Offline")
+        row.awaitingState = nil
 
         XCTAssertEqual(GlanceContent.strip(row: row).systemImage, "powersleep")
         XCTAssertEqual(GlanceContent.strip(row: row).title, "")
@@ -198,6 +204,21 @@ final class PrintDocTests: XCTestCase {
 
         XCTAssertEqual(GlanceCopy.offlineDetail(nil, reason: "connect timed out"), calm, "no printer answered at launch")
         XCTAssertEqual(GlanceCopy.offlineDetail(nil, reason: "MQTT CONNACK 5"), GlanceCopy.feedDownDetail(reason: "MQTT CONNACK 5"))
+    }
+
+    /// Took the connection but sent no state: on, so not "switched off", whatever the link last failed with.
+    func testOfflineDetailForAPrinterThatSendsNoState() {
+        let sentence = "Connected, but the printer hasn't sent its status. Try restarting the printer."
+        XCTAssertEqual(GlanceCopy.awaitingStateDetail, sentence)
+        var row = Printer(id: "a1", name: "A1 mini", state: "OFFLINE")
+        row.awaitingState = true
+        for reason in [nil, "closed", "connect timed out", "ECONNREFUSED"] {
+            XCTAssertEqual(GlanceCopy.offlineDetail(row, reason: reason), sentence, reason ?? "no reason")
+        }
+        row.lastSeen = Date(timeIntervalSince1970: 1_700_000_000)
+        XCTAssertEqual(GlanceCopy.offlineDetail(row, reason: nil), sentence, "deltas, then quiet")
+        row.state = "IDLE"
+        XCTAssertNil(GlanceContent.offlineKind(row), "only offline rows have a kind")
     }
 
     func testStartingShowsShortStage() {
@@ -498,6 +519,8 @@ final class PrintDocTests: XCTestCase {
         lost.lastState = "RUNNING"
         var rejected = p("rejected", "OFFLINE")
         rejected.codeRejected = true
+        var silent = p("silent", "OFFLINE")
+        silent.awaitingState = true
         let done = p("done", "FINISH")
         let failed = p("fail", "FAILED")
         var canceled = p("cancel", "FAILED")
@@ -536,6 +559,8 @@ final class PrintDocTests: XCTestCase {
             ("focus doesn't lift switched off over idle", [offline, idle], "off", "idle"),
             ("a rejected code ranks with idle: saved order", [rejected, idle], nil, "rejected"),
             ("a rejected code ranks with idle: focus", [idle, rejected], "rejected", "rejected"),
+            ("connected with no state ranks with idle: saved order", [silent, idle], nil, "silent"),
+            ("connected with no state beats switched off", [offline, silent], nil, "silent"),
             ("switched off alone still shows", [offline], nil, "off"),
             ("focus on a missing printer", [idle], "gone", "idle"),
             ("no printers", [], nil, nil),

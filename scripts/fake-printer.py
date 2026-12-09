@@ -1,10 +1,12 @@
 """A pretend Bambu printer, for trying the iPhone app and widget in the simulator without a printer.
 
-    python3 scripts/fake-printer.py [RUNNING|PREPARE|PAUSE|FAILED|FINISH|IDLE]
+    python3 scripts/fake-printer.py [RUNNING|PREPARE|PAUSE|FAILED|FINISH|IDLE] [--ignore-first-pushall]
 
 Listens on 127.0.0.1:8883 with TLS MQTT (a throwaway self-signed certificate) and answers each
 pushall with one report in that state. In the iPhone app, use IP 127.0.0.1 and any serial and
 access code. Restart it with another state, then reopen the app, to see the widget change.
+--ignore-first-pushall answers each connection's first pushall with a delta that has no state, like
+an A1 or P1 that missed the ask; the app should ask again.
 It logs each client ID and topic, never the password.
 """
 import json
@@ -15,7 +17,9 @@ import subprocess
 import sys
 import tempfile
 
-STATE = (sys.argv[1] if len(sys.argv) > 1 else "RUNNING").upper()
+IGNORE_FIRST = "--ignore-first-pushall" in sys.argv[1:]
+ARGS = [a for a in sys.argv[1:] if a != "--ignore-first-pushall"]
+STATE = (ARGS[0] if ARGS else "RUNNING").upper()
 
 TRAYS = [
     {"id": "0", "tray_type": "PLA", "tray_info_idx": "GFA01", "remain": 80, "tray_color": "F5C6A0FF"},
@@ -25,7 +29,9 @@ TRAYS = [
 ]
 
 
-def report():
+def report(full=True):
+    if not full:  # what changed, without a state
+        return json.dumps({"print": {"command": "push_status", "wifi_signal": "-52dBm"}}).encode()
     p = {
         "command": "push_status",
         "gcode_state": STATE,
@@ -81,6 +87,7 @@ def read_packet(s):
 
 def serve(s):
     serial = "SERIAL"
+    asks = 0
     while True:
         kind, body = read_packet(s)
         if kind == 1:  # CONNECT: protocol name, level, flags, keep-alive, then the client ID
@@ -95,8 +102,12 @@ def serve(s):
         elif kind == 3:  # PUBLISH: answer every request with one full report
             tlen = int.from_bytes(body[0:2], "big")
             print("publish", body[2 : 2 + tlen].decode(), body[2 + tlen :].decode(), flush=True)
+            asks += 1
+            full = not (IGNORE_FIRST and asks == 1)
+            if not full:
+                print("ignored the first pushall", flush=True)
             topic = f"device/{serial}/report".encode()
-            vh = len(topic).to_bytes(2, "big") + topic + report()
+            vh = len(topic).to_bytes(2, "big") + topic + report(full)
             s.sendall(b"\x30" + remaining_length(len(vh)) + vh)
         elif kind == 12:  # PINGREQ
             s.sendall(b"\xd0\x00")

@@ -64,6 +64,37 @@ final class PhoneGlanceTests: XCTestCase {
         XCTAssertEqual(row.percent, 60, "deltas before the full report merge in")
     }
 
+    /// An idle A1 or P1 that missed the first ask sends no state until asked again, so the look asks once more half
+    /// way through its wait, with the same pushall.
+    func testALookAsksOnceMoreWhenThePrinterSendsNoState() async {
+        let (client, task) = await fetching(timeout: .seconds(1))
+        client.accept()
+        client.report(["wifi_signal": "-52dBm"])
+        let askedAgain = await eventually { client.publishes.count == 2 }
+        XCTAssertTrue(askedAgain, "half way through the wait")
+        client.report(Report.state("IDLE"))
+        guard case let .printer(row) = await task.value else { return XCTFail("expected a printer") }
+        XCTAssertEqual(row.state, "IDLE")
+        XCTAssertEqual(client.publishes.map(\.topic), ["device/20P9AJ5B0700123/request", "device/20P9AJ5B0700123/request"])
+        XCTAssertEqual(client.publishes.map(\.payload), [pushall, pushall], "read-only: pushall is the only publish")
+    }
+
+    func testALookAsksTwiceAtMostThenTimesOut() async {
+        let (client, task) = await fetching(timeout: .milliseconds(600))
+        client.accept()
+        let outcome = await task.value
+        XCTAssertEqual(outcome, .failed("connect timed out"))
+        XCTAssertEqual(client.publishes.map(\.payload), [pushall, pushall])
+    }
+
+    func testALookThatGetsItsStateAsksOnce() async throws {
+        let (client, task) = await fetching(timeout: .milliseconds(200))
+        client.answer()
+        guard case .printer = await task.value else { return XCTFail("expected a printer") }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(client.publishes.map(\.payload), [pushall], "the state came, so no second ask")
+    }
+
     func testRejectedCodeEndsTheLookWithTheReason() async {
         let (client, task) = await fetching()
         client.drop("MQTT CONNACK 5")

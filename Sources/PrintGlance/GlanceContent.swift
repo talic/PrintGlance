@@ -236,6 +236,8 @@ struct GlanceContent: Equatable, Sendable {
         case lost
         /// It answered and refused the access code.
         case codeRejected
+        /// It took the connection but hasn't sent its state, so there is nothing to show yet. Not switched off.
+        case awaitingState
         /// Idle, finished, failed, or canceled when last heard from, or never reached: most likely switched off.
         case switchedOff
     }
@@ -244,7 +246,8 @@ struct GlanceContent: Equatable, Sendable {
     static func offlineKind(_ row: Printer) -> OfflineKind? {
         guard row.printState == .offline else { return nil }
         if row.lastPrintState?.isTimed == true { return .lost }
-        return row.codeRejected == true ? .codeRejected : .switchedOff
+        if row.codeRejected == true { return .codeRejected }
+        return row.awaitingState == true ? .awaitingState : .switchedOff
     }
 
     /// Notifications for this app in System Settings. Undocumented: an unknown `id` opens the Notifications page.
@@ -984,8 +987,10 @@ enum GlanceCopy {
 
     /// Under an offline printer's card, or under "Can't reach printer" (nil row) before any printer reported.
     /// A printer that was idle or done when last heard from, or never answered, is most likely switched off,
-    /// so that reads calm. A print that was running and a rejected code keep `feedDownDetail`.
+    /// so that reads calm. A print that was running and a rejected code keep `feedDownDetail`. A printer that took
+    /// the connection but sent no state is on, so it gets `awaitingStateDetail` whatever the link last failed with.
     static func offlineDetail(_ row: Printer?, reason: String?) -> String {
+        if let row, GlanceContent.offlineKind(row) == .awaitingState { return awaitingStateDetail }
         let switchedOff = row.map { GlanceContent.offlineKind($0) == .switchedOff } ?? true
         guard switchedOff, !codeRejected(reason) else { return feedDownDetail(reason: reason) }
         // A refusal means something answers at that IP: a printer still booting, or another device.
@@ -994,6 +999,9 @@ enum GlanceCopy {
         }
         return "It may be switched off. If it's on, check Wi-Fi and the IP address."
     }
+
+    /// A printer that took the connection but hasn't said what it is doing. PrintGlance keeps asking (`Pushall`).
+    static let awaitingStateDetail = "Connected, but the printer hasn't sent its status. Try restarting the printer."
 
     /// The serial the printer at that address named, when it isn't the one saved.
     static func wrongSerial(_ reason: String?) -> String? {

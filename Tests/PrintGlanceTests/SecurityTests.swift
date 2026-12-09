@@ -51,13 +51,21 @@ final class SecurityTests: XCTestCase {
             link.drop("closed")
             link.accept()
         }
+        // A printer that never sends its state is asked again, for a day.
+        let a1 = PrinterSettings(ip: "192.0.2.12", serial: "0309DA000000789", accessCode: "a1-code", name: "A1 mini")
+        let silent = try XCTUnwrap(h.add(a1).last)
+        silent.accept()
+        silent.report(["wifi_signal": "-52dBm"])
+        let start = Date()
+        for seconds in stride(from: 5.0, through: 24 * 3600, by: 300) { h.model.tick(now: start + seconds) }
+        XCTAssertGreaterThan(silent.publishes.count, 1)
         h.model.focusPrinter(p1s.serial)
         h.model.notifyPrefs.quietHours = true
         h.model.removePrinter(serial: x2d.serial)
 
         let pushall = #"{"pushing":{"command":"pushall","sequence_id":"0"}}"#
         for client in h.printers.clients {
-            guard let serial = [x2d, p1s].first(where: { client.dials.first?.clientID.contains($0.serial.suffix(6)) == true })?.serial else {
+            guard let serial = [x2d, p1s, a1].first(where: { client.dials.first?.clientID.contains($0.serial.suffix(6)) == true })?.serial else {
                 continue
             }
             for publish in client.publishes {

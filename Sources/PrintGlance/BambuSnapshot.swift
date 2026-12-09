@@ -701,6 +701,10 @@ final class BambuSnapshot {
 
     var hasReport: Bool { trustedUntil != nil }
 
+    /// The printer has said what it is doing (`gcode_state`), in this report or an earlier one. Without it the row
+    /// reads Offline (`BambuPrint.row`).
+    var hasState: Bool { !(BambuJSON.stringValue(printObj["gcode_state"]) ?? "").isEmpty }
+
     func isOnline(now: Date = Date()) -> Bool {
         guard let trustedUntil else { return false }
         return now < trustedUntil
@@ -754,5 +758,29 @@ final class BambuSnapshot {
             )
         }
         return PrintDoc(v: 1, updatedAt: nil, focusId: focusId, printers: rows)
+    }
+}
+
+/// `pushall`, the only message PrintGlance ever sends a printer (read-only, README). It asks for a full report and
+/// changes nothing. Printers answer with everything, then send only what changes.
+enum Pushall {
+    static let payload = Data(#"{"pushing":{"command":"pushall","sequence_id":"0"}}"#.utf8)
+
+    static func topic(serial: String) -> String {
+        "device/\(serial)/request"
+    }
+
+    /// Seconds from each ask to the next while the printer hasn't sent its state: the first ask is at CONNACK.
+    static let retryGaps: [TimeInterval] = [10, 30, 60, 120]
+    /// After `retryGaps`, at most this often. Bambu advises against frequent `pushall` on P1 and A1 printers.
+    static let retryEvery: TimeInterval = 300
+
+    /// Whether to ask again now. A1 and P1 printers send their state only in a full report, then only what changes,
+    /// so an idle printer that missed the first ask would never send it. `asks` counts this session's asks, and
+    /// `lastAskAt` is nil without a CONNACK in this session. A printer that has sent its state is never asked again.
+    static func asksAgain(hasState: Bool, asks: Int, lastAskAt: Date?, now: Date) -> Bool {
+        guard !hasState, asks > 0, let lastAskAt else { return false }
+        let gap = asks <= retryGaps.count ? retryGaps[asks - 1] : retryEvery
+        return now.timeIntervalSince(lastAskAt) >= gap
     }
 }
