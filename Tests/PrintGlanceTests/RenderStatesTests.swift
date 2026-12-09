@@ -95,6 +95,10 @@ final class RenderStatesTests: XCTestCase {
         try write("list-lost-canceled-off-failed", listCard(lost, four), to: dir)
         try write("list-canceled-shown", listCard(canceled, four), to: dir)
         try write("list-off-rejected-shown", listCard(off, [canceled, off, rejected]), to: dir)
+        // Took the connection but sent no state: no moon, and its own words.
+        var silent = Printer(id: "a1m", name: "A1 mini", state: "OFFLINE")
+        silent.awaitingState = true
+        try write("list-no-state-shown", listCard(silent, [Self.running("RUNNING"), silent]), to: dir)
     }
 
     private func listCard(_ row: Printer, _ printers: [Printer]) -> some View {
@@ -324,6 +328,8 @@ final class RenderStatesTests: XCTestCase {
         var offlineNever = Printer(id: "x2d", name: "X2D", state: "OFFLINE")
         offlineNever.codeRejected = true
         let offlineNeverOff = Printer(id: "x2d", name: "X2D", state: "OFFLINE")
+        var offlineNoState = Printer(id: "x2d", name: "X2D", state: "OFFLINE")
+        offlineNoState.awaitingState = true
 
         return [
             ("printing", printing, nil, nil),
@@ -357,6 +363,7 @@ final class RenderStatesTests: XCTestCase {
             ("offline-was-canceled", offlineCanceled, nil, "connect timed out"),
             ("offline-never", offlineNever, nil, "MQTT CONNACK 5"),
             ("offline-never-switched-off", offlineNeverOff, nil, "connect timed out"),
+            ("offline-connected-no-state", offlineNoState, nil, nil),
         ]
     }
 

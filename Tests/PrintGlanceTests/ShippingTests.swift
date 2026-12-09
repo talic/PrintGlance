@@ -291,8 +291,9 @@ final class ShippingTests: XCTestCase {
     }
 
     func testOfflineMenuBarAndWords() throws {
-        try readme(contains: "A Wi-Fi icon with a slash if the printer was printing or paused, or rejected its access code. Otherwise a moon: the printer is probably switched off")
+        try readme(contains: "A Wi-Fi icon with a slash if the printer was printing or paused, rejected its access code, or answers but sends no status when asked again. Otherwise a moon: the printer is probably switched off")
         try readme(contains: "With the moon, the card says **It may be switched off.**")
+        try readme(contains: "A printer that answers but sends no status when asked again says **Connected, but the printer hasn't sent its status.** PrintGlance keeps asking, less and less often")
         var row = Printer(id: "x2d", name: "X2D", state: "OFFLINE")
         row.lastState = "IDLE"
         XCTAssertEqual(GlanceContent.strip(row: row).systemImage, "powersleep", "the moon")
@@ -302,6 +303,14 @@ final class ShippingTests: XCTestCase {
         row.lastState = "IDLE"
         row.codeRejected = true
         XCTAssertEqual(GlanceContent.strip(row: row).systemImage, "wifi.slash")
+        var silent = Printer(id: "a1", name: "A1 mini", state: "OFFLINE")
+        silent.awaitingState = true
+        XCTAssertEqual(GlanceContent.strip(row: silent).systemImage, "wifi.slash")
+        XCTAssertTrue(GlanceCopy.offlineDetail(silent, reason: nil).hasPrefix("Connected, but the printer hasn't sent its status."))
+        XCTAssertFalse(Pushall.awaitingState(handshake: true, hasState: false, asks: 1), "not before it is asked again")
+        XCTAssertTrue(Pushall.awaitingState(handshake: true, hasState: false, asks: 2))
+        XCTAssertEqual(Pushall.retryGaps, [10, 30, 60, 120], "less and less often")
+        XCTAssertEqual(Pushall.retryEvery, 300)
     }
 
     func testMenuBarBeforeAReport() throws {
