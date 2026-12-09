@@ -42,7 +42,8 @@ struct PrinterFile: Codable, Equatable, Sendable {
         /// Paused or Failed: why, in words, for the first code that has a reason: PrintGlance's short reason for a
         /// common code, else, from 1.8, Bambu's own description when Bambu Studio is on this Mac.
         var reason: String?
-        /// Paused or Failed: the codes the printer gave.
+        /// Paused or Failed: the codes the printer gave, leaving out an HMS message it was already showing a minute
+        /// before it paused or failed (`BambuSnapshot.printer`).
         var errorCodes: [String]?
         /// Offline only: when the last report arrived.
         var lastSeen: Date?

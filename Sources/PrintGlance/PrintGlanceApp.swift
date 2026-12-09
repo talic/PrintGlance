@@ -11,6 +11,7 @@ struct PrintGlanceApp: App {
         model.start()
         _model = StateObject(wrappedValue: model)
         AppDelegate.model = model
+        MenuBarIconWatch.start(model: model)
         DispatchQueue.main.async { SetupWindow.showIfNeeded(model: model) }
     }
 
@@ -32,15 +33,18 @@ struct PrintGlanceApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     static var model: GlanceModel?
 
-    /// Opening the app from Finder while no printer is set up shows setup.
+    /// Opening the app again from Spotlight or Finder shows setup while no printer is set up, then the print card
+    /// in a window, so everything works while macOS hides the menu bar icon.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if let model = Self.model {
-            SetupWindow.showIfNeeded(model: model)
+        guard let model = Self.model else { return false }
+        switch CardWindow.reopenShows(model.settings) {
+        case .setup: SetupWindow.showIfNeeded(model: model)
+        case .card: CardWindow.show(model: model)
         }
         return false
     }
 
-    /// Closing the setup window must not quit a menu bar app.
+    /// Closing the setup window or the card window must not quit a menu bar app.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
     }

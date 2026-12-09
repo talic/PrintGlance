@@ -409,6 +409,45 @@ final class PrepareAmsHmsTests: XCTestCase {
         XCTAssertEqual(out.alert?.body, "The printer didn't say why.")
     }
 
+    /// The owner's printers send no code when the print is paused on the printer or in an app (never 0300-8001).
+    func testAStopWithNoCodeSaysWhatThatMostLikelyMeans() {
+        var paused = Printer(id: "x2d", name: "X2D", state: "PAUSE")
+        XCTAssertEqual(GlanceContent.stopNoticeBody(paused), "The printer reported no problem. It was probably paused on the printer or in an app.")
+        paused.printError = "0300-8003"
+        XCTAssertEqual(GlanceContent.stopNoticeBody(paused), "The camera spotted what looks like spaghetti.")
+        paused.printError = nil
+        paused.hmsCode = "0503-0000-0003-0027"
+        XCTAssertEqual(GlanceContent.stopNoticeBody(paused), "Error 0503-0000-0003-0027")
+        XCTAssertEqual(GlanceContent.stopNoticeBody(Printer(id: "x2d", name: "X2D", state: "FAILED")), "The printer didn't say why.")
+    }
+
+    func testEveryHMSCodeInTheReportInOrder() {
+        let printObj: [String: Any] = ["hms": [
+            ["attr": 0x0500_0200, "code": 0x0003_000A],
+            ["attr": 0, "code": 0],
+            "not an entry",
+            ["attr": 0x0700_2000, "code": 0x0002_0001],
+        ] as [Any]]
+        XCTAssertEqual(BambuPrint.hmsCodes(printObj), ["0500-0200-0003-000A", "0700-2000-0002-0001"])
+        XCTAssertEqual(BambuPrint.row(id: "x2d", name: "X2D", printObj: printObj, online: true).hmsCode, "0500-0200-0003-000A", "a row read on its own leads with the first")
+        XCTAssertEqual(BambuPrint.hmsCodes([:]), [])
+        XCTAssertEqual(BambuPrint.hmsCodes(["hms": "garbage"]), [])
+    }
+
+    /// A message that showed a minute or more before the stop was there already. One that came with the stop,
+    /// or in the minute before it, explains it.
+    func testTheStopsCodeSkipsMessagesThatStoodThroughThePrint() {
+        let stop = Date(timeIntervalSince1970: 1_700_000_000)
+        let standing = "0500-0200-0003-000A"
+        let runout = "0700-2000-0002-0001"
+        let seen = [standing: stop - 600]
+        XCTAssertNil(BambuPrint.stopHMSCode([standing], firstSeen: seen, stoppedAt: stop))
+        XCTAssertEqual(BambuPrint.stopHMSCode([standing, runout], firstSeen: seen, stoppedAt: stop), runout, "new with the stop, behind the standing one")
+        XCTAssertEqual(BambuPrint.stopHMSCode([standing], firstSeen: [standing: stop - 59], stoppedAt: stop), standing, "listed a report before the pause")
+        XCTAssertNil(BambuPrint.stopHMSCode([standing], firstSeen: [standing: stop - 60], stoppedAt: stop), "a minute is standing")
+        XCTAssertNil(BambuPrint.stopHMSCode([], firstSeen: seen, stoppedAt: stop))
+    }
+
     func testHeatingUnderRunningIsStarting() {
         func row(_ printObj: [String: Any]) -> Printer {
             BambuPrint.row(id: "x2d", name: "X2D", printObj: printObj, online: true)

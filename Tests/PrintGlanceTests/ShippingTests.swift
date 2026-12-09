@@ -55,6 +55,33 @@ final class ShippingTests: XCTestCase {
 
     // MARK: - README promises
 
+    func testCommandDragKeepsTheIconInView() throws {
+        try readme(contains: "To keep the PrintGlance icon in view, hold Command and drag it to the right. Icons further right stay visible longest.")
+        XCTAssertEqual(GlanceCopy.keepIconInView, "To keep the icon in view, hold Command and drag it to the right.")
+        XCTAssertTrue(GlanceCopy.hiddenIconNotice(compactOn: false, menuBarSettings: true).message
+            .contains("Icons further right stay visible longest."))
+    }
+
+    func testCompactMenuBarIconShowsOnlyTheIcon() throws {
+        try readme(contains: "click **…** and turn on **Compact Menu Bar Icon**. The menu bar then shows only the icon, without the percent and finish time.")
+        XCTAssertEqual(GlanceCopy.compactIconToggle, "Compact Menu Bar Icon")
+        let printing = GlanceContent.strip(row: Printer(id: "x2d", name: "X2D", state: "RUNNING", percent: 52, job: "Benchy", jobId: "t1"))
+        XCTAssertFalse(printing.title.isEmpty)
+        XCTAssertEqual(GlanceContent.menuBarStrip(printing, compact: true).title, "")
+        XCTAssertEqual(GlanceContent.menuBarStrip(printing, compact: true).systemImage, printing.systemImage)
+    }
+
+    @MainActor
+    func testAHiddenIconIsMentionedOnceAndTheAppOpensTheCard() throws {
+        try readme(contains: "If PrintGlance sees that macOS hid its icon, it tells you once.")
+        try readme(contains: "While the icon is hidden, open PrintGlance from Spotlight or Finder, and the print card opens in a window.")
+        XCTAssertEqual(GlanceModel.hiddenIconNoticeKey, "pg.menuBar.hiddenNoticeShown", "once ever, not once per launch")
+        XCTAssertTrue(GlanceCopy.hiddenIconNotice(compactOn: true, menuBarSettings: false).message
+            .contains("open PrintGlance from Spotlight or Finder to see the print card"))
+        XCTAssertEqual(CardWindow.reopenShows(SavedPrinters.empty.adding(.x2d())), .card)
+        XCTAssertEqual(CardWindow.reopenShows(.empty), .setup, "the Add Printer window opens while no printer is set up")
+    }
+
     func testPrinterLimit() throws {
         try readme(contains: "PrintGlance watches up to four printers.")
         XCTAssertEqual(SavedPrinters.maxCount, 4)
@@ -221,6 +248,14 @@ final class ShippingTests: XCTestCase {
         XCTAssertEqual(alert?.body, "Filament ran out in AMS A, slot 2.")
     }
 
+    func testAStopIsntBlamedOnAStandingMessageAsTheREADMESays() throws {
+        try readme(contains: "A message the printer was already showing a minute or more before it paused isn't taken as the reason")
+        XCTAssertEqual(BambuPrint.standingAfter, 60)
+        try readme(contains: "With no code, a paused print reads **The printer reported no problem. It was probably paused on the printer or in an app.**")
+        XCTAssertEqual(GlanceContent.stopNoticeBody(Printer(id: "x2d", name: "X2D", state: "PAUSE")),
+                       "The printer reported no problem. It was probably paused on the printer or in an app.")
+    }
+
     func testMenuBarRankingReadsAsTheREADMEListsIt() throws {
         try readme(contains: "3. A printer that lost its connection during a print\n4. A failed printer\n5. A finished or canceled printer")
         try readme(contains: "7. A printer that is probably switched off: it wasn't printing when PrintGlance last heard from it, or it hasn't answered since PrintGlance started")
@@ -256,8 +291,9 @@ final class ShippingTests: XCTestCase {
     }
 
     func testOfflineMenuBarAndWords() throws {
-        try readme(contains: "A Wi-Fi icon with a slash if the printer was printing or paused, or rejected its access code. Otherwise a moon: the printer is probably switched off")
+        try readme(contains: "A Wi-Fi icon with a slash if the printer was printing or paused, rejected its access code, or answers but sends no status when asked again. Otherwise a moon: the printer is probably switched off")
         try readme(contains: "With the moon, the card says **It may be switched off.**")
+        try readme(contains: "A printer that answers but sends no status when asked again says **Connected, but the printer hasn't sent its status.** PrintGlance keeps asking, less and less often")
         var row = Printer(id: "x2d", name: "X2D", state: "OFFLINE")
         row.lastState = "IDLE"
         XCTAssertEqual(GlanceContent.strip(row: row).systemImage, "powersleep", "the moon")
@@ -267,6 +303,14 @@ final class ShippingTests: XCTestCase {
         row.lastState = "IDLE"
         row.codeRejected = true
         XCTAssertEqual(GlanceContent.strip(row: row).systemImage, "wifi.slash")
+        var silent = Printer(id: "a1", name: "A1 mini", state: "OFFLINE")
+        silent.awaitingState = true
+        XCTAssertEqual(GlanceContent.strip(row: silent).systemImage, "wifi.slash")
+        XCTAssertTrue(GlanceCopy.offlineDetail(silent, reason: nil).hasPrefix("Connected, but the printer hasn't sent its status."))
+        XCTAssertFalse(Pushall.awaitingState(handshake: true, hasState: false, asks: 1), "not before it is asked again")
+        XCTAssertTrue(Pushall.awaitingState(handshake: true, hasState: false, asks: 2))
+        XCTAssertEqual(Pushall.retryGaps, [10, 30, 60, 120], "less and less often")
+        XCTAssertEqual(Pushall.retryEvery, 300)
     }
 
     func testMenuBarBeforeAReport() throws {

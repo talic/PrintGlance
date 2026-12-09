@@ -53,6 +53,10 @@ final class GlanceModel: ObservableObject {
             withdrawTurnedOff(was: oldValue)
         }
     }
+    /// Compact Menu Bar Icon: the menu bar shows the state icon alone, without the percent and finish time.
+    @Published var compactMenuBar: Bool {
+        didSet { defaults.set(compactMenuBar, forKey: Self.compactMenuBarKey) }
+    }
     /// The user turned PrintGlance's notifications off in System Settings.
     @Published private(set) var notificationsOff = false
     @Published private(set) var occupancyNow = Date()
@@ -69,6 +73,9 @@ final class GlanceModel: ObservableObject {
         var reconnectAttempt = 0
         /// CONNACK time of the current session, nil when not connected.
         var connectedAt: Date?
+        /// `pushall` asks this session, and when the last went: `Pushall.asksAgain` decides on another.
+        var asks = 0
+        var lastAskAt: Date?
         /// Dial this address. Preferences keep the saved IP until connect succeeds.
         var candidateIP: String?
         /// The saved IP answered and rejected the access code.
@@ -157,6 +164,7 @@ final class GlanceModel: ObservableObject {
         let prefs = PrintNotifyPrefs.load(defaults)
         self.settings = settings
         self.notifyPrefs = prefs
+        self.compactMenuBar = defaults.bool(forKey: Self.compactMenuBarKey)
         self.notify = PrintNotify(prefs: prefs)
         PrintNotify.forgetStamps(defaults)
         self.jobLogURL = jobLogURL
@@ -176,7 +184,23 @@ final class GlanceModel: ObservableObject {
     nonisolated static let defaultLogURL = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Logs/PrintGlance.log")
 
-    private func log(_ msg: String) {
+    nonisolated static let compactMenuBarKey = "pg.menuBar.compact"
+    /// Set when the hidden-icon notice was shown, so it never shows again.
+    nonisolated static let hiddenIconNoticeKey = "pg.menuBar.hiddenNoticeShown"
+
+    /// The hidden-icon notice shows once ever.
+    var hiddenIconNoticeShown: Bool {
+        defaults.bool(forKey: Self.hiddenIconNoticeKey)
+    }
+
+    /// Call as the notice goes up: it never shows again, on this launch or the next.
+    func markHiddenIconNoticeShown() {
+        defaults.set(true, forKey: Self.hiddenIconNoticeKey)
+        log("menu bar icon notice shown")
+    }
+
+    /// Appends a line to the connection log (`~/Library/Logs/PrintGlance.log`, or the harness's file).
+    func log(_ msg: String) {
         let line = "\(Date().ISO8601Format()) \(msg)\n"
         let url = logURL
         if let handle = try? FileHandle(forWritingTo: url) {
@@ -214,11 +238,14 @@ final class GlanceModel: ObservableObject {
     }
 
     var strip: StripPresentation {
-        GlanceContent.strip(
-            content.result,
-            occupancyEndedAt: occupancyEndedAt,
-            now: occupancyNow,
-            feedDownReason: feedDownReason
+        GlanceContent.menuBarStrip(
+            GlanceContent.strip(
+                content.result,
+                occupancyEndedAt: occupancyEndedAt,
+                now: occupancyNow,
+                feedDownReason: feedDownReason
+            ),
+            compact: compactMenuBar
         )
     }
 
@@ -279,7 +306,7 @@ final class GlanceModel: ObservableObject {
         staleTask = Task { @MainActor [weak self] in
             while let self, !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
-                self.publishSnapshot()
+                self.tick()
             }
         }
         _ = NSWorkspace.shared.notificationCenter.addObserver(
@@ -555,6 +582,8 @@ final class GlanceModel: ObservableObject {
         link.timeout?.cancel()
         link.handshake = false
         link.connectedAt = nil
+        link.asks = 0
+        link.lastAskAt = nil
         // Keep `failed` through retries. Clearing it publishes `.connecting`,
         // remounts the extra as `printer` on Tahoe, and the icon flashes off.
         if case .failed = linkStatus[id] {} else { setLink(id, .connecting) }
@@ -680,8 +709,35 @@ final class GlanceModel: ObservableObject {
         commitCandidate(id)
         log("connected \(id)")
         link.mqtt.subscribe("device/\(id)/report")
-        let body = Data(#"{"pushing":{"command":"pushall","sequence_id":"0"}}"#.utf8)
-        link.mqtt.publish(topic: "device/\(id)/request", payload: body)
+        link.asks = 0
+        askForEverything(id, link, now: Date())
+        publishSnapshot()
+    }
+
+    /// `pushall`, the only message PrintGlance sends a printer: at CONNACK, and again from `tick` while the printer
+    /// hasn't sent its state.
+    private func askForEverything(_ id: String, _ link: Link, now: Date) {
+        link.mqtt.publish(topic: Pushall.topic(serial: id), payload: Pushall.payload)
+        link.asks += 1
+        link.lastAskAt = now
+    }
+
+    /// Every 5 seconds from `start()`. A printer that took the connection but hasn't sent its state is asked again on
+    /// `Pushall`'s schedule (it may have missed the first ask, and an idle A1 or P1 sends its state only when asked);
+    /// then every row is rebuilt, so a silent printer goes Offline and finish times move on time. Tests pass `now`.
+    func tick(now: Date = Date()) {
+        // ponytail: "has a state" is the snapshot's, which outlives a reconnect, so a printer that answered once and
+        // misses a later session's first ask isn't asked again; it keeps its last state until a delta changes it.
+        // Keep a per-session "state seen" on `Link` if that ever shows.
+        for (id, link) in links where link.handshake && Pushall.asksAgain(
+            hasState: link.snapshot.hasState,
+            asks: link.asks,
+            lastAskAt: link.lastAskAt,
+            now: now
+        ) {
+            log("no state from \(id), asking again")
+            askForEverything(id, link, now: now)
+        }
         publishSnapshot()
     }
 
@@ -744,9 +800,17 @@ final class GlanceModel: ObservableObject {
                 reusing: reported.map { id in parsedRows.filter { $0.key != id } } ?? [:]
             )
             parsedRows = Dictionary(doc.printers.map { ($0.id, $0) }) { first, _ in first }
-            // After the cache, so a reused row follows its link. Only the link knows a rejected code, which tells a real problem from a printer switched off.
+            // After the cache, so a reused row follows its link. Only the link knows a rejected code, or a printer that
+            // took the connection but sent no state even when asked again, which tell a real problem from a printer
+            // switched off.
             for i in doc.printers.indices where doc.printers[i].printState == .offline {
-                if case let .failed(reason) = linkStatus[doc.printers[i].id], GlanceCopy.codeRejected(reason) {
+                let id = doc.printers[i].id
+                if let link = links[id],
+                   Pushall.awaitingState(handshake: link.handshake, hasState: link.snapshot.hasState, asks: link.asks)
+                {
+                    // CONNACK this session: the code is right and the printer is on, whatever the link last failed with.
+                    doc.printers[i].awaitingState = true
+                } else if case let .failed(reason) = linkStatus[id], GlanceCopy.codeRejected(reason) {
                     doc.printers[i].codeRejected = true
                 }
             }

@@ -11,7 +11,8 @@ struct PrintDoc: Codable, Equatable, Sendable {
     }
 
     /// The printer that needs you: Paused, then Printing or Starting (finishing soonest), then lost mid-print,
-    /// then Failed, then Finished or Canceled, then the rest, then offline and probably switched off.
+    /// then Failed, then Finished or Canceled, then the rest (a rejected code and a printer that sends no state
+    /// among them), then offline and probably switched off.
     /// Focus breaks ties, then saved order.
     func displayRow() -> Printer? {
         ranked().first
@@ -148,7 +149,8 @@ struct Printer: Codable, Equatable, Sendable {
     /// First AMS unit's humidity index 1–5. Kept for the feed format; the card reads `amsUnits`.
     var humidity: Int? = nil
     var amsUnits: [AMSUnit]? = nil
-    /// First HMS code as AAAA-BBBB-CCCC-DDDD.
+    /// First HMS code as AAAA-BBBB-CCCC-DDDD. Paused or failed, once PrintGlance heard the printer in another state
+    /// first, the first one that wasn't already showing a minute before the stop, else nil (`BambuSnapshot.printer`).
     var hmsCode: String? = nil
     /// Non-zero `print_error` as AAAA-BBBB, the form Bambu Studio shows.
     var printError: String? = nil
@@ -165,6 +167,10 @@ struct Printer: Codable, Equatable, Sendable {
     /// Offline only: the printer answered and refused the access code. `GlanceModel` sets it from the link,
     /// so the card, list, and menu bar can tell it from a printer that is switched off.
     var codeRejected: Bool? = nil
+    /// Offline only: the printer took the connection in this session (CONNACK) but hasn't sent its state, even when
+    /// asked again (`Pushall.awaitingState`). `GlanceModel` sets it from the link, so the card doesn't call a printer
+    /// it is talking to switched off.
+    var awaitingState: Bool? = nil
 
     var printState: PrintState { PrintState(state) }
     /// Offline only: what the printer was doing when it was last heard.

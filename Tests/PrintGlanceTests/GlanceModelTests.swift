@@ -288,6 +288,133 @@ final class GlanceModelTests: XCTestCase {
         XCTAssertTrue(searched)
     }
 
+    // MARK: - A printer that sends no state
+
+    /// An A1 or P1 sends its state only in answer to `pushall`. One that missed the first ask is asked again on
+    /// `Pushall`'s schedule, with the same message on the same topic, until its state arrives.
+    func testAPrinterThatMissedTheFirstAskIsAskedAgain() throws {
+        let h = ModelHarness(self)
+        let link = try XCTUnwrap(h.add(x2d).first)
+        link.accept()
+        let start = Date()
+        h.model.tick(now: start + 5)
+        XCTAssertEqual(link.publishes.count, 1, "too soon to ask again")
+        h.model.tick(now: start + 10)
+        XCTAssertEqual(link.publishes.count, 2, "about 10 s after the first ask")
+        XCTAssertEqual(h.logText.components(separatedBy: "no state from \(x2d.serial), asking again").count, 2, "logged once")
+        h.model.tick(now: start + 35)
+        XCTAssertEqual(link.publishes.count, 2, "then 30 s after that")
+
+        link.report(Report.state("IDLE"))
+        XCTAssertEqual(h.row(x2d.serial)?.state, "IDLE")
+        XCTAssertNil(h.row(x2d.serial)?.awaitingState)
+        for hours in [1.0, 24] { h.model.tick(now: start + hours * 3600) }
+        XCTAssertEqual(link.publishes.map(\.topic), Array(repeating: "device/20P9AJ5B0700123/request", count: 2))
+        XCTAssertEqual(link.publishes.map(\.payload), [pushall, pushall], "read-only: the same pushall, nothing else")
+        XCTAssertEqual(h.logText.components(separatedBy: "asking again").count, 2)
+    }
+
+    /// A healthy printer is asked once per session, as before, however long the session lasts and whatever deltas
+    /// follow; a silent one beside it backs off to every 5 minutes, and starts over on a new session.
+    func testAPrinterThatSentItsStateIsNeverAskedAgain() throws {
+        let h = ModelHarness(self)
+        let links = h.add(x2d, p1s)
+        links[0].answer()
+        links[1].accept()
+        let start = Date()
+        var at: TimeInterval = 0
+        for (i, gap) in [10.0, 30, 60, 120, 300, 300].enumerated() {
+            at += gap
+            h.model.tick(now: start + at - 1)
+            XCTAssertEqual(links[1].publishes.count, i + 1, "not before \(gap) s")
+            h.model.tick(now: start + at)
+            XCTAssertEqual(links[1].publishes.count, i + 2, "after \(gap) s")
+            links[0].report(["wifi_signal": "-50dBm", "mc_percent": 0])
+        }
+        h.model.tick(now: start + 24 * 3600)
+        XCTAssertEqual(links[0].publishes.map(\.payload), [pushall], "answered the first ask, so never asked again")
+        XCTAssertEqual(h.row(x2d.serial)?.state, "IDLE", "deltas without a state keep the last one")
+        let asked = links[1].publishes.count
+        XCTAssertEqual(asked, 8)
+
+        links[1].drop("closed")
+        h.model.tick(now: start + 48 * 3600)
+        XCTAssertEqual(links[1].publishes.count, asked, "nothing while the link is down")
+        links[1].accept()
+        XCTAssertEqual(links[1].publishes.count, asked + 1, "a new session asks at CONNACK, as always")
+        let again = Date()
+        h.model.tick(now: again + 9)
+        XCTAssertEqual(links[1].publishes.count, asked + 1, "and starts the schedule over")
+        h.model.tick(now: again + 10)
+        XCTAssertEqual(links[1].publishes.count, asked + 2)
+        XCTAssertTrue(links.flatMap(\.publishes).allSatisfy { $0.payload == pushall })
+    }
+
+    /// Every connect and wake passes through CONNACK without a state for a moment. A healthy printer looks exactly as it
+    /// did before asking again existed: its row and the menu bar don't move until its report.
+    func testAHealthyPrinterLooksAsBeforeBetweenConnackAndItsReport() throws {
+        let h = ModelHarness(self)
+        let links = h.add(p1s, x2d)
+        links[1].answer()
+        let menuBar = h.model.strip
+        let before = try XCTUnwrap(h.row(p1s.serial))
+        XCTAssertEqual(GlanceContent.strip(row: before).systemImage, "powersleep")
+
+        links[0].accept()
+        XCTAssertEqual(h.row(p1s.serial), before, "a CONNACK alone changes nothing on its row")
+        XCTAssertEqual(h.model.strip, menuBar, "the menu bar stays on the idle printer")
+        h.model.tick(now: Date() + 5)
+        XCTAssertEqual(h.row(p1s.serial), before)
+        XCTAssertEqual(h.model.strip, menuBar)
+
+        links[0].report(Report.state("IDLE"))
+        XCTAssertEqual(h.row(p1s.serial)?.state, "IDLE")
+        for hours in [1.0, 24] { h.model.tick(now: Date() + hours * 3600) }
+        XCTAssertNil(h.row(p1s.serial)?.awaitingState)
+        XCTAssertEqual(links[0].publishes.map(\.payload), [pushall], "asked once, as before")
+    }
+
+    /// A colleague's A1 mini showed Offline, "switched off", for good. Connected but with no state there is nothing
+    /// to show, so it still reads Offline, but once it has been asked again it says why and asks to be looked at.
+    /// Until then it looks as it always did, since every connect passes through CONNACK without a state.
+    func testAConnectedPrinterThatSendsNoStateIsNotCalledSwitchedOff() throws {
+        let h = ModelHarness(self)
+        let links = h.add(p1s, x2d)
+        links[1].answer()
+        let switchedOff = "It may be switched off. If it's on, check Wi-Fi and the IP address."
+        XCTAssertEqual(GlanceCopy.offlineDetail(h.row(p1s.serial), reason: h.model.disconnectReason(for: p1s.serial)), switchedOff, "not reached yet")
+        let menuBar = h.model.strip
+
+        links[0].accept()
+        let start = Date()
+        links[0].report(["wifi_signal": "-52dBm"])
+        h.model.tick(now: start + 5)
+        let waiting = try XCTUnwrap(h.row(p1s.serial))
+        XCTAssertNil(waiting.awaitingState, "not asked again yet: as before")
+        XCTAssertEqual(GlanceContent.strip(row: waiting).systemImage, "powersleep")
+        XCTAssertEqual(GlanceCopy.offlineDetail(waiting, reason: h.model.disconnectReason(for: p1s.serial)), switchedOff)
+        XCTAssertEqual(h.doc?.displayRow()?.id, x2d.serial)
+        XCTAssertEqual(h.model.strip, menuBar, "the menu bar keeps the idle printer")
+
+        h.model.tick(now: start + 10)
+        XCTAssertEqual(links[0].publishes.count, 2, "asked again")
+        let row = try XCTUnwrap(h.row(p1s.serial))
+        XCTAssertEqual(row.state, "OFFLINE", "no state to show")
+        XCTAssertEqual(row.awaitingState, true)
+        XCTAssertNil(row.lastSeen)
+        XCTAssertEqual(
+            GlanceCopy.offlineDetail(row, reason: h.model.disconnectReason(for: p1s.serial)),
+            "Connected, but the printer hasn't sent its status. Try restarting the printer."
+        )
+        XCTAssertEqual(GlanceContent.strip(row: row).systemImage, "wifi.slash", "something to look at, so no moon")
+        XCTAssertEqual(h.doc?.displayRow()?.id, p1s.serial, "ranks with idle, so saved order wins")
+        XCTAssertNil(h.row(x2d.serial)?.awaitingState, "only offline rows carry it")
+
+        links[0].drop("closed")
+        XCTAssertNil(h.row(p1s.serial)?.awaitingState, "the link is down")
+        XCTAssertEqual(GlanceCopy.offlineDetail(h.row(p1s.serial), reason: "closed"), switchedOff)
+    }
+
     // MARK: - Changing printers
 
     func testAddingAPrinterKeepsTheOthersConnected() throws {
@@ -459,6 +586,43 @@ final class GlanceModelTests: XCTestCase {
         link.report(["gcode_state": "PAUSE", "hms": [["attr": 0x0503_0000, "code": 0x0003_0027]]])
         let pause = try XCTUnwrap(h.notifications.posted.first { $0.title == "X2D paused" })
         XCTAssertEqual(pause.body, "Error 0503-0000-0003-0027")
+    }
+
+    /// A pause made on the printer or in an app comes with no code on the owner's printers.
+    func testAPauseWithNoCodeSaysItWasProbablyPausedByHand() throws {
+        let h = ModelHarness(self)
+        let link = try XCTUnwrap(h.add(x2d).first)
+        link.accept()
+        link.report(Report.running())
+        link.report(Report.state("PAUSE"))
+        let pause = try XCTUnwrap(h.notifications.posted.first { $0.title == "X2D paused" })
+        XCTAssertEqual(pause.body, "The printer reported no problem. It was probably paused on the printer or in an app.")
+        XCTAssertEqual(h.model.historyRows.first?.pauses, [""])
+    }
+
+    /// Listed while printing, seconds before the pause: new with the stop, so it explains it. (A message that stood a
+    /// minute is `BambuSnapshotTests`' job: the model reads the real clock.)
+    func testAMessageListedJustBeforeThePauseExplainsIt() throws {
+        let h = ModelHarness(self)
+        let link = try XCTUnwrap(h.add(x2d).first)
+        link.accept()
+        link.report(Report.running().merging(["hms": [["attr": 0x0700_2000, "code": 0x0002_0001]]]))
+        link.report(Report.state("PAUSE"))
+        let pause = try XCTUnwrap(h.notifications.posted.first { $0.title == "X2D paused" })
+        XCTAssertEqual(pause.body, "Filament ran out in AMS A, slot 1.")
+        XCTAssertEqual(h.model.historyRows.first?.pauses, ["0700-2000-0002-0001"])
+    }
+
+    /// Already paused when PrintGlance first hears from it: no way to tell a standing message, so the first one shows.
+    func testAPrinterFirstSeenPausedShowsItsFirstMessage() throws {
+        let h = ModelHarness(self)
+        let link = try XCTUnwrap(h.add(x2d).first)
+        link.accept()
+        link.report(Report.running().merging(["gcode_state": "PAUSE", "hms": [["attr": 0x0500_0200, "code": 0x0003_000A]]]))
+        let row = try XCTUnwrap(h.row(x2d.serial))
+        XCTAssertEqual(row.hmsCode, "0500-0200-0003-000A")
+        XCTAssertEqual(GlanceContent.codeLines(row).map(\.code), ["0500-0200-0003-000A"])
+        XCTAssertNil(h.notifications.posted.first { $0.title == "X2D paused" }, "not a pause PrintGlance saw happen")
     }
 
     func testResumingTakesThePauseOutOfNotificationCenter() throws {

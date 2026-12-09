@@ -184,6 +184,18 @@ final class CardScreenTests: XCTestCase {
         ])
     }
 
+    func testAPrinterThatSendsNoStateSaysSoNotSwitchedOff() throws {
+        var row = Printer(id: "a1", name: "A1 mini", state: "OFFLINE")
+        row.awaitingState = true
+        let s = try screen(row, reason: "closed")
+        XCTAssertEqual(s.texts, [
+            "A1 mini",
+            "Offline",
+            "Connected, but the printer hasn't sent its status. Try restarting the printer.",
+        ])
+        XCTAssertTrue(s.controls.isEmpty, "nothing to press: restarting is on the printer")
+    }
+
     func testRejectedCodeOffersToUpdateIt() throws {
         var pressed = 0
         let s = try screen(Printer(id: "x2d", name: "X2D", state: "OFFLINE"), reason: "MQTT CONNACK 5", onUpdateCode: { pressed += 1 })
@@ -197,6 +209,14 @@ final class CardScreenTests: XCTestCase {
     func testMenuBarItemReadsAsOneSentence() throws {
         let s = try Screen(StripLabel(strip: GlanceContent.strip(row: Rows.printing())))
         XCTAssertEqual(s.elements.map(\.label), ["X2D, printing, 52 percent, finish 16:25, layer 18 / 29"])
+    }
+
+    func testCompactMenuBarItemDrawsNoTextButSaysTheSameSentence() throws {
+        let full = try Screen(StripLabel(strip: GlanceContent.strip(row: Rows.printing())))
+        let compact = try Screen(StripLabel(strip: GlanceContent.menuBarStrip(GlanceContent.strip(row: Rows.printing()), compact: true)))
+        XCTAssertEqual(compact.elements.map(\.label), ["X2D, printing, 52 percent, finish 16:25, layer 18 / 29"])
+        XCTAssertEqual(compact.texts, [])
+        XCTAssertLessThan(compact.size.width, full.size.width / 2, "just the icon")
     }
 
     func testPrinterListRowsSayStateAndProgress() throws {

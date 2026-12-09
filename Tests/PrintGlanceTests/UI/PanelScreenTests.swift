@@ -186,6 +186,26 @@ final class PanelScreenTests: XCTestCase {
         XCTAssertEqual(h.model.settings.focusId, PrinterSettings.p1s().serial, "the menu bar follows the click")
     }
 
+    func testTheCardWindowStartsOnAClickedNotificationsPrinter() throws {
+        let h = ModelHarness(self)
+        let links = h.add(.x2d(), .p1s())
+        links.forEach { $0.accept() }
+        links[0].report(Report.running(minutesLeft: 30))
+        links[1].report(Report.running(minutesLeft: 90, job: "Gears", task: "t9"))
+        h.model.notificationClicked(serial: PrinterSettings.p1s().serial)
+
+        // The panel waits for the menu bar click (`PanelOpened`); a window that's never key doesn't take it.
+        let panel = try panel(h)
+        XCTAssertEqual(Array(panel.texts.prefix(2)), ["Benchy", "X2D · Printing"])
+
+        // The card window opens on it, like a panel open would.
+        let window = try Screen(GlanceView(model: h.model, inWindow: true))
+        assertReadsWell(window)
+        XCTAssertEqual(window.size.width, 248)
+        XCTAssertEqual(Array(window.texts.prefix(2)), ["Gears", "P1S · Printing"])
+        XCTAssertNil(h.model.takePendingSelection(), "taken once")
+    }
+
     func testOnePrinterHasNoList() throws {
         let h = ModelHarness(self)
         let link = try XCTUnwrap(h.add(.x2d()).first)
