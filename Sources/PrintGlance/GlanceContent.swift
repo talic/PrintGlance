@@ -352,6 +352,14 @@ struct GlanceContent: Equatable, Sendable {
         errorReason(code: code) ?? undescribed(code: code) ?? "Error \(code)"
     }
 
+    /// A paused or failed notice's body: the lead code's line. With no code, a pause was most likely made by someone on
+    /// the printer or in an app; the printer sends no code then.
+    static func stopNoticeBody(_ row: Printer) -> String {
+        if let code = leadErrorCode(row) { return errorLine(code: code) }
+        guard row.printState == .paused else { return "The printer didn't say why." }
+        return "The printer reported no problem. It was probably paused on the printer or in an app."
+    }
+
     /// One code in the card's error block, under its reason.
     struct CodeLine: Equatable, Sendable {
         /// Nil when the code has no reason, or the same one as the line above.

@@ -461,6 +461,43 @@ final class GlanceModelTests: XCTestCase {
         XCTAssertEqual(pause.body, "Error 0503-0000-0003-0027")
     }
 
+    /// A pause made on the printer or in an app comes with no code on the owner's printers.
+    func testAPauseWithNoCodeSaysItWasProbablyPausedByHand() throws {
+        let h = ModelHarness(self)
+        let link = try XCTUnwrap(h.add(x2d).first)
+        link.accept()
+        link.report(Report.running())
+        link.report(Report.state("PAUSE"))
+        let pause = try XCTUnwrap(h.notifications.posted.first { $0.title == "X2D paused" })
+        XCTAssertEqual(pause.body, "The printer reported no problem. It was probably paused on the printer or in an app.")
+        XCTAssertEqual(h.model.historyRows.first?.pauses, [""])
+    }
+
+    /// Listed while printing, seconds before the pause: new with the stop, so it explains it. (A message that stood a
+    /// minute is `BambuSnapshotTests`' job: the model reads the real clock.)
+    func testAMessageListedJustBeforeThePauseExplainsIt() throws {
+        let h = ModelHarness(self)
+        let link = try XCTUnwrap(h.add(x2d).first)
+        link.accept()
+        link.report(Report.running().merging(["hms": [["attr": 0x0700_2000, "code": 0x0002_0001]]]))
+        link.report(Report.state("PAUSE"))
+        let pause = try XCTUnwrap(h.notifications.posted.first { $0.title == "X2D paused" })
+        XCTAssertEqual(pause.body, "Filament ran out in AMS A, slot 1.")
+        XCTAssertEqual(h.model.historyRows.first?.pauses, ["0700-2000-0002-0001"])
+    }
+
+    /// Already paused when PrintGlance first hears from it: no way to tell a standing message, so the first one shows.
+    func testAPrinterFirstSeenPausedShowsItsFirstMessage() throws {
+        let h = ModelHarness(self)
+        let link = try XCTUnwrap(h.add(x2d).first)
+        link.accept()
+        link.report(Report.running().merging(["gcode_state": "PAUSE", "hms": [["attr": 0x0500_0200, "code": 0x0003_000A]]]))
+        let row = try XCTUnwrap(h.row(x2d.serial))
+        XCTAssertEqual(row.hmsCode, "0500-0200-0003-000A")
+        XCTAssertEqual(GlanceContent.codeLines(row).map(\.code), ["0500-0200-0003-000A"])
+        XCTAssertNil(h.notifications.posted.first { $0.title == "X2D paused" }, "not a pause PrintGlance saw happen")
+    }
+
     func testResumingTakesThePauseOutOfNotificationCenter() throws {
         let h = ModelHarness(self)
         let link = try XCTUnwrap(h.add(x2d).first)
