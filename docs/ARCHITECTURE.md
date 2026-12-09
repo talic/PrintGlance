@@ -18,16 +18,17 @@ This document is for whoever changes the code next, human or agent. Read it befo
 10. [Errors: codes, reasons, lookup](#errors-codes-reasons-lookup)
 11. [History](#history)
 12. [Setup window](#setup-window)
-13. [Discovery](#discovery)
-14. [What is stored where](#what-is-stored-where)
-15. [macOS integration and load-bearing workarounds](#macos-integration-and-load-bearing-workarounds)
-16. [Update check](#update-check)
-17. [iPhone app and widget](#iphone-app-and-widget)
-18. [The Python feed](#the-python-feed)
-19. [Build, sign, release](#build-sign-release)
-20. [Known limits and debt](#known-limits-and-debt)
-21. [Changing things safely](#changing-things-safely)
-22. [Bambu report fields the app reads](#bambu-report-fields-the-app-reads)
+13. [When the menu bar is full](#when-the-menu-bar-is-full)
+14. [Discovery](#discovery)
+15. [What is stored where](#what-is-stored-where)
+16. [macOS integration and load-bearing workarounds](#macos-integration-and-load-bearing-workarounds)
+17. [Update check](#update-check)
+18. [iPhone app and widget](#iphone-app-and-widget)
+19. [The Python feed](#the-python-feed)
+20. [Build, sign, release](#build-sign-release)
+21. [Known limits and debt](#known-limits-and-debt)
+22. [Changing things safely](#changing-things-safely)
+23. [Bambu report fields the app reads](#bambu-report-fields-the-app-reads)
 
 ## Promises that constrain every change
 
@@ -51,12 +52,12 @@ All app code is one SwiftPM executable target, `Sources/PrintGlance`. The iPhone
 
 | File | Responsibility |
 |---|---|
-| `PrintGlanceApp.swift` | `@main` app. Builds one `GlanceModel`, calls `start()`, declares the `MenuBarExtra` (window style) with `StripLabel` as the menu bar label and `GlanceView` as the panel. `AppDelegate` shows setup on reopen and keeps the app alive when the setup window closes. `PinMenuBarExtra` workaround. |
+| `PrintGlanceApp.swift` | `@main` app. Builds one `GlanceModel`, calls `start()`, starts `MenuBarIconWatch`, declares the `MenuBarExtra` (window style) with `StripLabel` as the menu bar label and `GlanceView` as the panel. `AppDelegate` shows setup or the card window on reopen and keeps the app alive when either window closes. `PinMenuBarExtra` workaround. |
 | `GlanceModel.swift` | The orchestrator (`@MainActor ObservableObject`). Owns one `Link` (MQTT client + `BambuSnapshot`) per complete saved printer, the connection state machine, rediscovery, and the pipeline that turns snapshots into `content` and side effects (notifications, history, runout, finishing-soon). Also `Notifier`, the Notification Center seam, and `PrintNotifyPresenter`, the notification delegate. |
 | `MQTT311Client.swift` | `MQTTSession` protocol and `MQTT311Client`, a minimal MQTT 3.1.1 client on `Network.framework` over TLS: CONNECT, SUBSCRIBE (QoS 0), PUBLISH (QoS 0), PINGREQ every 20 s with a 30 s keep-alive, frame reassembly (packets over 4 MB drop the connection), a generation counter so a replaced socket can't fire callbacks. Backoff schedule. |
 | `BambuSnapshot.swift` | `BambuJSON` (lenient number/string reading), `BambuPrint` (pure parsing of a merged report into a `Printer` row: state, progress, job label, filament, AMS trays and units, temperatures, error codes, stage), `BambuSnapshot` (one printer's merged report and its online/offline clock), `fleetDoc`. |
 | `PrintDoc.swift` | The value types: `PrintDoc` (all printers), `Printer` (one row; `state` keeps the printer's word, the feed's format, and `printState` gives it as `PrintState`, which code switches on), `AMSTray`, `AMSUnit`, `Temp`, `FeedResult` (`.doc`, `.feedDown`, `.needsSetup`, `.connecting`). `PrintDoc.displayRow()` ranks printers for the menu bar. |
-| `GlanceContent.swift` | Pure presentation: the menu bar strip (`StripPresentation`), headline, subtitle, hero, remaining line, layer line, filament line, heat line, offline lines, error reasons, the card's code lines, and lookup URLs, AMS grouping (empty slots, humid warning), filament dot outlines, history captions, time formatting (`dayTime`, `formatRemain`). `GlanceCopy` holds the can't-connect sentences. |
+| `GlanceContent.swift` | Pure presentation: the menu bar strip (`StripPresentation`), headline, subtitle, hero, remaining line, layer line, filament line, heat line, offline lines, error reasons, the card's code lines, and lookup URLs, AMS grouping (empty slots, humid warning), filament dot outlines, history captions, time formatting (`dayTime`, `formatRemain`). `GlanceCopy` holds the can't-connect sentences and the hidden-icon notice. Also the compact strip (`menuBarStrip`) and the menu bar tooltip (`menuBarToolTip`). |
 | `GlanceView.swift` | SwiftUI views: `GlanceView` (the panel: header, card, printer list, overflow menu), `CardHeader`, `PrinterList`, `PrinterDetail` (one printer's card body), `HistoryView`, `CapsuleBar` (progress with runout marker), `StripLabel` (menu bar label). |
 | `PrintGlancePanel.swift` | `hugMenuBarPanel()` (sizes the panel window to the card), `PanelOpened` (runs a closure each time the panel opens), `MenuBarHug.frame` (pure frame math). |
 | `PrintNotify.swift` | Print-state notifications: preferences (`PrintNotifyPrefs`), edge detection per printer (`PrintNotify`), offline suppression when this Mac caused it, `PendingSelection` (a clicked notification opens that printer). |
@@ -70,6 +71,8 @@ All app code is one SwiftPM executable target, `Sources/PrintGlance`. The iPhone
 | `PrinterDiscovery.swift` | SSDP discovery of Bambu printers on the Wi-Fi (UDP multicast), reply parsing, model code names, `ipChanges` for rediscovery. |
 | `SetupView.swift` | `SetupFlow` (the Add/Edit printer state machine) and `SetupView` (its window content). |
 | `SetupWindow.swift` | The `NSWindow` that hosts setup, its show/close/cancel wiring, and the Remove confirmation alert. |
+| `CardWindow.swift` | The print card (`GlanceView`) in an ordinary window, for opening the app again while a printer is set up. Mac only. |
+| `MenuBarIcon.swift` | `MenuBarIcon` (the pure hidden-icon rule) and `MenuBarIconWatch`, which sets the menu bar item's tooltip and says once when macOS hid the icon. Mac only. |
 | `LoginItem.swift` | Open at Login via `SMAppService.mainApp`. |
 | `AppUpdate.swift` | Version comparison, GitHub release parsing, and the release signature check (`AppUpdate`); the daily checker, which also downloads a release (`AppUpdateChecker`). |
 | `AppInstaller.swift` | `AppInstaller`: checks a downloaded release and swaps it in for the running app, then reopens it. |
@@ -292,7 +295,31 @@ A row's title is `historyTitle` (the job, else the printer's name); `historyCapt
 2. **Connect** saves the printer through `GlanceModel.saveSettings` (so the real link dials it) and watches `linkStatus` for that serial. Success (the printer's first report) ends the wait; a failure shows why and offers **Try Again**; a later success still counts (rediscovery may find the printer at a new IP). After 20 s with no answer it says so.
 3. Every attempt starts from the printer list as it was before the first Connect, so retries replace the attempt instead of adding rows. **Cancel**, Esc, ⌘W, and the close button restore that list.
 4. Editing a printer pauses its rediscovery until the window closes.
-5. The welcome step offers **Open at login** (on by default; macOS may require approval in Login Items), then asks for notification permission.
+5. The welcome step says to Command-drag the icon to the right to keep it in view (`GlanceCopy.keepIconInView`), offers **Open at login** (on by default; macOS may require approval in Login Items), then asks for notification permission.
+
+## When the menu bar is full
+
+macOS hides menu bar icons that don't fit, which on a Mac with a notch can be the PrintGlance icon. Four things help, all outside the label's view tree (see [workarounds](#macos-integration-and-load-bearing-workarounds)).
+
+- **Compact icon.** **Compact Menu Bar Icon** in the panel's **…** menu, off by default (`GlanceModel.compactMenuBar`, saved under `pg.menuBar.compact`). `GlanceModel.strip` passes the strip through `GlanceContent.menuBarStrip`, which empties the title; `StripLabel` draws no text for an empty title, so only the state icon shows, and the accessibility label keeps the whole sentence. Measured on macOS 27.2 (2026-12-08): the item's status bar window is 34 pt wide compact, against 38 pt for an `NSStatusItem.squareLength` item with the same symbol, and 117–181 pt with the percent and finish time.
+- **Tooltip.** `MenuBarIconWatch` finds the item's `NSStatusBarButton` among `NSApp.windows` at `.statusBar` level and sets its `toolTip` from `GlanceContent.menuBarToolTip` ("PrintGlance: X2D, printing, 52%, finish 16:25, layer 18 / 29") on the turn after each model change, in both modes. Checked live through the button's `AXHelp`, which followed the percent; showing on hover wasn't checked.
+- **Opening the app again.** `applicationShouldHandleReopen` asks `CardWindow.reopenShows`: the setup window while no printer is complete, otherwise `CardWindow.show`. That hosts `GlanceView(model:inWindow: true)` in one titled window, reused, sized to the card, and reopened where it was closed. A window becomes key on every click, so there the card resets on appear instead of through `PanelOpened`; closing drops the hosting controller, so the next open starts on the menu bar's printer (or a clicked notification's) with History shut. ⌘W and Esc close it, and closing doesn't quit. `LSUIElement` stays: no Dock icon. Like the setup window, it comes to the front only when macOS lets the app activate. Spotlight and Finder should; `open` run from a shell that isn't frontmost leaves it behind other windows.
+- **Saying so once.** `MenuBarIconWatch` watches `NSWindow.didChangeOcclusionStateNotification` and the status bar window's `.visible` occlusion bit. When it clears, the pure rule `MenuBarIcon.isHiddenForLackOfRoom` decides, after `MenuBarIcon.hold` (60 s), whether the menu bar is full. If so, the log gets `menu bar icon hidden: no room for it`, and the first time ever an `NSAlert` (`GlanceCopy.hiddenIconNotice`) says the menu bar is full, how Command-dragging and System Settings > Menu Bar help, and that opening the app shows the card. Its buttons are **OK**, **Use Compact Icon** (while that's off), and **Open Menu Bar Settings** (macOS 26 and later; `GlanceContent.menuBarSettingsURL` opens the Menu Bar pane on 27.2). `pg.menuBar.hiddenNoticeShown` is set, and `menu bar icon notice shown` logged, as the alert opens. Not Notification Center: the notice must work when notifications are off.
+
+**The hidden-icon rule.** Measured on macOS 27.2 with a filled menu bar: the item's window loses `.visible` (occlusion 8194 → 8192) but keeps a frame in the menu bar (under the notch, x≈800 on a 1512-pt screen). In a full-screen app's Space it loses `.visible` too, with its frame, its screen, and `NSScreen.visibleFrame` unchanged, so none of those tell the two apart. What does: Finder's desktop window (`kCGWindowLayer` of `.desktopIconWindow`, owner Finder) is in `CGWindowListCopyWindowInfo(.optionOnScreenOnly)` on a normal Space and missing in a full-screen one. It is still listed while the screen is locked, where the session dictionary's `CGSSessionScreenIsLocked` catches it. So the rule trusts a hidden icon only when all hold:
+
+| Signal | Why |
+|---|---|
+| Hidden for 60 s | Launch under a full menu bar shows the icon without a title for a moment, then hides it within a second; leaving full screen took 4.5 s to show it again. |
+| 60 s since launch, a Space change, a display change, wake, unlock, or the screen saver ending (`quietSince`) | Transients around those. |
+| One display (`NSScreen.screens.count == 1`) | Not measured with two. |
+| The menu bar keeps its room (`frame.maxY - visibleFrame.maxY >= 1`) | A menu bar set to hide itself (not measured). |
+| Finder's desktop window on screen | Not a full-screen Space. With Finder's desktop off, nothing is ever judged. |
+| Session on console, unlocked, no screen saver, displays awake | Locked (measured: no judgment over 3 minutes hidden on a locked Mac), asleep, fast user switching. |
+
+A look that can't trust what it sees (a full-screen app, a locked screen) looks again a minute later (`MenuBarIcon.nextCheck`); the icon showing again starts over. Being conservative, it misses a full menu bar on a Mac with two displays or with Finder's desktop off.
+
+**Where the icon sits.** macOS keeps the item's place under its autosave name, which SwiftUI sets to `Item-0`, the same across launches and builds. On macOS 27.2 the items are drawn by `MenuBarAgent`; the app's `NSStatusBarWindow`s have synthetic window numbers, and the agent keeps its layout in a store the app can't read. The item came back in the same slot across a dozen relaunches, including a `dist/` build. AppKit passes `NSStatusItem Preferred Position Item-0` from this domain to the agent, but the agent put the item in the same slot whatever it said, and no `NSStatusItem` key is written here. A Command-drag wasn't tried (no real clicks). `PinMenuBarExtra` moves the item only when it sits in the left half of the screen; on 27.2 the agent moved it back within about 5 s, and it writes no key, so it doesn't change a saved place.
 
 ## Discovery
 
@@ -315,6 +342,9 @@ Preferences live in the `local.PrintGlance` domain (`UserDefaults.standard` in t
 | `pg.filament` | `FilamentAlert` as JSON: the low-filament notices sent for each printer's current print. |
 | `pg.overrun` | `Overrun` as JSON: seconds late for each printer's last five watched finishes. |
 | `pg.update.lastCheck`, `.remoteTag`, `.remoteZip`, `.remoteSig` | Update check cache. |
+| `pg.menuBar.compact` | **Compact Menu Bar Icon**. Absent means off. |
+| `pg.menuBar.hiddenNoticeShown` | Set when the hidden-icon notice opens; it never shows again. |
+| The menu bar icon's place | Kept by macOS under the item's autosave name `Item-0`. On macOS 27.2 `MenuBarAgent` keeps it outside this domain, and `NSStatusItem Preferred Position Item-0` here is neither written nor followed (see [When the menu bar is full](#when-the-menu-bar-is-full)). |
 | `~/Library/Application Support/PrintGlance/jobs.json` | History. Each save makes the folder again if it went missing. A failed write is logged once (`jobs.json: <error>`) and tried again on every pass until it works. |
 | `~/Library/Application Support/PrintGlance/printers.json` | Written for other apps on this Mac (Model Browser plans its print queue from it and follows each spool by its serial for filament stock), never read back: `PrinterFile`, one entry per printer with the state in the card's words (a canceled print stays Failed, as the printer reports it), the raw `gcode_state`, `subtask_name` as sent, the plate from `gcode_file`, finish time (remaining time from now, with lateness), start and end from History (no start for a print first seen part-way through, `JobLogRow.seenStartAt`, so end minus start is never short), pause or fail codes and reason, and the trays (from 1.7 with each Bambu spool's product code and serial number from its tag, so an app can count spools; an external spool has no percent, and an empty external holder isn't listed). Fields are only added, as optionals, and never change type: Model Browser decodes the whole file at once. No IP or access code. Rewritten only when a row or History changes; emptied when no printer is set up. Before any printer answers, the file stays as the last launch left it while PrintGlance connects, so a printer that answers a second later never reads Printing, Offline, Printing. Once every connection has failed (`.feedDown`), each printer is written as Offline, with no percent or finish time, like a printer that never answered; otherwise a copy that reaches no printer would leave the last launch's rows standing. Each save makes the folder again if it went missing. A failed write is logged once (`printers.json: <error>`) and tried again on the next pass that writes the file, even if no row changed. |
 | iPhone: App Group `group.<PG_ID>` defaults, `printers` and `pg.phone.statuses` | The iPhone's printers (same shape and cap of four as the Mac's, codes included) and each one's last `PhoneStatus`, as a JSON array. |
@@ -332,11 +362,12 @@ Each of these fixes a real bug on macOS 26 (Tahoe) or 27 that only shows in the 
 | `PinMenuBarExtra` (`PrintGlanceApp.swift`) | Tahoe parks an unnamed extra at x≈80, under the front app's menus. Moves the status item window right. |
 | No `.id(strip)` on the label | On macOS 26 recreating the extra makes it vanish from the bar for good. |
 | `hugMenuBarPanel` / `HugWindowView` (`PrintGlancePanel.swift`) | The window-style extra leaves a clear band above and below the card, and its minimum size lags a turn behind, so a shrinking card left the panel tall. Snaps the window to the card's size on every resize, keeping the top-right corner and the system frost. |
-| `PanelOpened` | There's no "panel opened" callback; watches the window becoming key. Resets the card to the menu bar's printer, closes History, refreshes Open at Login and notification status, and drops a finished update check's line. |
+| `PanelOpened` | There's no "panel opened" callback; watches the window becoming key. Resets the card to the menu bar's printer, closes History, refreshes Open at Login and notification status, and drops a finished update check's line. `CardWindow` skips it (a window is key on every click) and resets on appear. |
 | "Keep `failed` through retries" in `GlanceModel.beginConnect` | Publishing `.connecting` on every retry remounted the extra as the plain printer icon on Tahoe, so the icon flashed. |
 | `Notifier` and the nonisolated permission call | Calling `requestAuthorization` with a MainActor completion traps (SIGTRAP) and the extra vanishes; `UNNotificationSettings` isn't Sendable in the macOS 15 SDK. Notification Center also traps in any process without an app bundle, which is why tests inject a `Notifier`. |
 | `SetupNSWindow` | Esc and ⌘W close (and cancel) whatever has focus. |
-| `AppDelegate.applicationShouldTerminateAfterLastWindowClosed` → false | Closing the setup window must not quit a menu bar app. |
+| `AppDelegate.applicationShouldTerminateAfterLastWindowClosed` → false | Closing the setup window or the card window must not quit a menu bar app. |
+| `MenuBarIconWatch` reaches the button from AppKit | Changing the label's view tree has made the extra vanish, so the tooltip and the hidden-icon check find the `NSStatusBarButton` in `NSApp.windows` instead of touching `StripLabel`. |
 | `LSMultipleInstancesProhibited` | Two copies would hold two sessions per printer. |
 
 Live testing notes: on macOS 27 `NSStatusBarButton.performClick` doesn't open a window-style extra, and computer-use tools can't target a menu-bar-only app. A shell-driven debug hook opens the panel without making it key, which hides timing bugs that real clicks show. For UI timing bugs, run a logging build from `dist/` and click for real (see TESTING.md).
@@ -392,6 +423,7 @@ Deliberate shortcuts carry a `ponytail:` comment in the code naming the ceiling 
 - **The filament SKU table** is static; add a row when a Bambu ID shows as generic PLA.
 - **Runout treats 0% as empty**, though an X2D printed on at 0%. Weighing spools at 0% would let an offset per AMS model move the guess.
 - **Canceled is read from the first FAILED report.** The Failed notice and History decide on the edge into FAILED, so a printer that sent `print_error` `0300-400C` one report after `FAILED` would get a Failed notice and a Failed History row while the card turns to Canceled. Real reports haven't shown this order; if they do, hold the Failed decision for a report.
+- **The hidden-icon notice** is judged only on one display showing Finder's desktop (`MenuBarIcon.isHiddenForLackOfRoom`), because nothing else measured told a full menu bar from a hidden one. Upgrade: a signal from macOS that an item was hidden for room, or measurements with two displays.
 - **The log** is wiped at 1 MB rather than rotated.
 - **Release signing** falls back to ad-hoc without secrets.
 - **iPhone: the widget picks the printer.** It shows the one that needs you; there's no choosing a printer per widget. Upgrade: a printer parameter on the widget's intent.
