@@ -199,6 +199,14 @@ final class CardScreenTests: XCTestCase {
         XCTAssertEqual(s.elements.map(\.label), ["X2D, printing, 52 percent, finish 16:25, layer 18 / 29"])
     }
 
+    func testCompactMenuBarItemDrawsNoTextButSaysTheSameSentence() throws {
+        let full = try Screen(StripLabel(strip: GlanceContent.strip(row: Rows.printing())))
+        let compact = try Screen(StripLabel(strip: GlanceContent.menuBarStrip(GlanceContent.strip(row: Rows.printing()), compact: true)))
+        XCTAssertEqual(compact.elements.map(\.label), ["X2D, printing, 52 percent, finish 16:25, layer 18 / 29"])
+        XCTAssertEqual(compact.texts, [])
+        XCTAssertLessThan(compact.size.width, full.size.width / 2, "just the icon")
+    }
+
     func testPrinterListRowsSayStateAndProgress() throws {
         var p1s = Rows.paused()
         p1s.id = "p1s"

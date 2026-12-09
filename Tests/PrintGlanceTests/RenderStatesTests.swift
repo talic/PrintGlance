@@ -41,6 +41,11 @@ final class RenderStatesTests: XCTestCase {
                 StripLabel(strip: strip).padding(.horizontal, 8).padding(.vertical, 4),
                 to: dir
             )
+            try write(
+                "strip-compact-\(name)",
+                StripLabel(strip: GlanceContent.menuBarStrip(strip, compact: true)).padding(.horizontal, 8).padding(.vertical, 4),
+                to: dir
+            )
         }
     }
 

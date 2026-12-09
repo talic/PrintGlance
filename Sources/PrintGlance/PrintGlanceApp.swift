@@ -11,6 +11,7 @@ struct PrintGlanceApp: App {
         model.start()
         _model = StateObject(wrappedValue: model)
         AppDelegate.model = model
+        MenuBarIconWatch.start(model: model)
         DispatchQueue.main.async { SetupWindow.showIfNeeded(model: model) }
     }
 

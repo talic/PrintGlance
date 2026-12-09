@@ -171,6 +171,7 @@ struct GlanceView: View {
                 .pickerStyle(.menu)
             }
             Toggle("Open at Login", isOn: $openAtLogin)
+            Toggle(GlanceCopy.compactIconToggle, isOn: $model.compactMenuBar)
             Divider()
             Button("PrintGlance \(AppUpdate.bundledVersion)") { model.checkForUpdate() }
                 .disabled(model.updateCheck == .checking)

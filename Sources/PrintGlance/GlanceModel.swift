@@ -53,6 +53,10 @@ final class GlanceModel: ObservableObject {
             withdrawTurnedOff(was: oldValue)
         }
     }
+    /// Compact Menu Bar Icon: the menu bar shows the state icon alone, without the percent and finish time.
+    @Published var compactMenuBar: Bool {
+        didSet { defaults.set(compactMenuBar, forKey: Self.compactMenuBarKey) }
+    }
     /// The user turned PrintGlance's notifications off in System Settings.
     @Published private(set) var notificationsOff = false
     @Published private(set) var occupancyNow = Date()
@@ -157,6 +161,7 @@ final class GlanceModel: ObservableObject {
         let prefs = PrintNotifyPrefs.load(defaults)
         self.settings = settings
         self.notifyPrefs = prefs
+        self.compactMenuBar = defaults.bool(forKey: Self.compactMenuBarKey)
         self.notify = PrintNotify(prefs: prefs)
         PrintNotify.forgetStamps(defaults)
         self.jobLogURL = jobLogURL
@@ -176,7 +181,23 @@ final class GlanceModel: ObservableObject {
     nonisolated static let defaultLogURL = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Logs/PrintGlance.log")
 
-    private func log(_ msg: String) {
+    nonisolated static let compactMenuBarKey = "pg.menuBar.compact"
+    /// Set when the hidden-icon notice was shown, so it never shows again.
+    nonisolated static let hiddenIconNoticeKey = "pg.menuBar.hiddenNoticeShown"
+
+    /// The hidden-icon notice shows once ever.
+    var hiddenIconNoticeShown: Bool {
+        defaults.bool(forKey: Self.hiddenIconNoticeKey)
+    }
+
+    /// Call as the notice goes up: it never shows again, on this launch or the next.
+    func markHiddenIconNoticeShown() {
+        defaults.set(true, forKey: Self.hiddenIconNoticeKey)
+        log("menu bar icon notice shown")
+    }
+
+    /// Appends a line to the connection log (`~/Library/Logs/PrintGlance.log`, or the harness's file).
+    func log(_ msg: String) {
         let line = "\(Date().ISO8601Format()) \(msg)\n"
         let url = logURL
         if let handle = try? FileHandle(forWritingTo: url) {
@@ -214,11 +235,14 @@ final class GlanceModel: ObservableObject {
     }
 
     var strip: StripPresentation {
-        GlanceContent.strip(
-            content.result,
-            occupancyEndedAt: occupancyEndedAt,
-            now: occupancyNow,
-            feedDownReason: feedDownReason
+        GlanceContent.menuBarStrip(
+            GlanceContent.strip(
+                content.result,
+                occupancyEndedAt: occupancyEndedAt,
+                now: occupancyNow,
+                feedDownReason: feedDownReason
+            ),
+            compact: compactMenuBar
         )
     }
 

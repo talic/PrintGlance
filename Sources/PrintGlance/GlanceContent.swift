@@ -35,6 +35,21 @@ enum UpdateInstall: Equatable, Sendable {
     case installed
 }
 
+/// Said once, when macOS hides the menu bar icon for lack of room (`GlanceCopy.hiddenIconNotice`).
+struct HiddenIconNotice: Equatable, Sendable {
+    /// Each button's title is its raw value.
+    enum Action: String, Equatable, Sendable {
+        case ok = "OK"
+        case useCompactIcon = "Use Compact Icon"
+        case openMenuBarSettings = "Open Menu Bar Settings"
+    }
+
+    var title: String
+    var message: String
+    /// The alert's buttons in order. The first is the default.
+    var actions: [Action]
+}
+
 struct GlanceContent: Equatable, Sendable {
     var result: FeedResult
 
@@ -156,6 +171,21 @@ struct GlanceContent: Equatable, Sendable {
         }
     }
 
+    /// What the menu bar shows. The Compact Menu Bar Icon drops the title, so the item is as narrow as its icon;
+    /// VoiceOver still reads the whole sentence.
+    static func menuBarStrip(_ strip: StripPresentation, compact: Bool) -> StripPresentation {
+        guard compact else { return strip }
+        return StripPresentation(systemImage: strip.systemImage, title: "", accessibilityLabel: strip.accessibilityLabel)
+    }
+
+    /// The menu bar item's tooltip, in either mode: the app's name, then the VoiceOver sentence with "52%" for
+    /// "52 percent", so a compact icon (a lone checkmark, say) still says whose it is and what it means.
+    static func menuBarToolTip(_ strip: StripPresentation) -> String {
+        // Only the sentence's own ", 52 percent" part; the printer's name comes first and stays as typed.
+        let words = strip.accessibilityLabel.replacingOccurrences(of: #", (\d+) percent\b"#, with: ", $1%", options: .regularExpression)
+        return "PrintGlance: \(words)"
+    }
+
     /// First word of the stage: "Loading filament" becomes "Loading".
     static func shortStage(_ stage: String?) -> String {
         stage?.split(separator: " ").first.map(String.init) ?? "Starting"
@@ -221,6 +251,10 @@ struct GlanceContent: Equatable, Sendable {
     static let notificationSettingsURL = URL(
         string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(Bundle.main.bundleIdentifier ?? "local.PrintGlance")"
     )!
+
+    /// System Settings > Menu Bar, where macOS 26 and later lists the apps allowed in the menu bar. Checked on
+    /// macOS 27.2: this pane's window is titled "Menu Bar". Earlier versions call the same pane Control Center.
+    static let menuBarSettingsURL = URL(string: "x-apple.systempreferences:com.apple.ControlCenter-Settings.extension")!
 
     /// The Quiet Hours submenu: "Quiet Hours (10 PM–7 AM)", or "Quiet Hours (Off)".
     static func quietHoursTitle(_ window: QuietHours?, locale: Locale = .autoupdatingCurrent) -> String {
@@ -970,6 +1004,32 @@ enum GlanceCopy {
     /// printer switched off must not show the moon over another that refuses its code.
     static func feedDownReason(focused: String?, all: [String]) -> String? {
         all.first(where: codeRejected) ?? focused ?? all.first
+    }
+
+    /// The toggle in the … menu that shows the menu bar icon without its percent and finish time.
+    static let compactIconToggle = "Compact Menu Bar Icon"
+
+    /// Under the welcome step's "PrintGlance is in your menu bar." macOS hides icons that don't fit, left first.
+    static let keepIconInView = "To keep the icon in view, hold Command and drag it to the right."
+
+    /// The notice for a menu bar icon macOS hid. `compactOn`: the compact icon is already on, so there is nothing
+    /// to offer. `menuBarSettings`: macOS 26 or later, whose System Settings > Menu Bar can turn an app's icon off.
+    static func hiddenIconNotice(compactOn: Bool, menuBarSettings: Bool) -> HiddenIconNotice {
+        var order = "To change the order of menu bar icons, hold Command and drag them. Icons further right stay visible longest."
+        if menuBarSettings {
+            order += " Also make sure PrintGlance is allowed in System Settings > Menu Bar."
+        }
+        var paragraphs = ["macOS hid the PrintGlance icon because there's no room for it.", order]
+        var actions: [HiddenIconNotice.Action] = [.ok]
+        if !compactOn {
+            paragraphs.append("The compact icon leaves out the percent and finish time, so it takes less room.")
+            actions.append(.useCompactIcon)
+        }
+        if menuBarSettings {
+            actions.append(.openMenuBarSettings)
+        }
+        paragraphs.append("While the icon is hidden, open PrintGlance from Spotlight or Finder to see the print card.")
+        return HiddenIconNotice(title: "The menu bar is full", message: paragraphs.joined(separator: "\n\n"), actions: actions)
     }
 }
 
