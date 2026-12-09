@@ -93,7 +93,11 @@ final class SetupScreenTests: XCTestCase {
 
         try XCTUnwrap(h.printers.latest("20P9AJ5B0700123")).answer()
         s.settle()
-        XCTAssertEqual(s.texts, ["Connected", "PrintGlance is in your menu bar. Click it to see your print."])
+        XCTAssertEqual(s.texts, [
+            "Connected",
+            "PrintGlance is in your menu bar. Click it to see your print.",
+            "To keep the icon in view, hold Command and drag it to the right.",
+        ])
         XCTAssertEqual(try s.control("Open at login").value, "1", "starts on")
         try s.press("Open at login") // leave it off: on would register this test runner as a login item
         XCTAssertFalse(f.openAtLogin)

@@ -58,6 +58,8 @@ The Mac and the printer must be on the same Wi-Fi network. Guest Wi-Fi that isol
 
 PrintGlance has no Dock icon. It lives in the menu bar as a printer icon. Until you add a printer, **Set Up** shows next to it. If you do not see the icon, turn PrintGlance on in **System Settings > Menu Bar**.
 
+When the menu bar is full, macOS hides the icons that don't fit. To keep the PrintGlance icon in view, hold Command and drag it to the right. Icons further right stay visible longest. To make it take less room, click **…** and turn on **Compact Menu Bar Icon**. The menu bar then shows only the icon, without the percent and finish time. If PrintGlance sees that macOS hid its icon, it tells you once. While the icon is hidden, open PrintGlance from Spotlight or Finder, and the print card opens in a window.
+
 ## Connect to your printer
 
 The **Add Printer** window opens the first time you open PrintGlance, and whenever you open the app while no printer is set up. To add another printer, click the printer icon in the menu bar, click **…**, and choose **Add Printer…**.

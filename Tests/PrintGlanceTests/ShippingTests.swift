@@ -55,6 +55,33 @@ final class ShippingTests: XCTestCase {
 
     // MARK: - README promises
 
+    func testCommandDragKeepsTheIconInView() throws {
+        try readme(contains: "To keep the PrintGlance icon in view, hold Command and drag it to the right. Icons further right stay visible longest.")
+        XCTAssertEqual(GlanceCopy.keepIconInView, "To keep the icon in view, hold Command and drag it to the right.")
+        XCTAssertTrue(GlanceCopy.hiddenIconNotice(compactOn: false, menuBarSettings: true).message
+            .contains("Icons further right stay visible longest."))
+    }
+
+    func testCompactMenuBarIconShowsOnlyTheIcon() throws {
+        try readme(contains: "click **…** and turn on **Compact Menu Bar Icon**. The menu bar then shows only the icon, without the percent and finish time.")
+        XCTAssertEqual(GlanceCopy.compactIconToggle, "Compact Menu Bar Icon")
+        let printing = GlanceContent.strip(row: Printer(id: "x2d", name: "X2D", state: "RUNNING", percent: 52, job: "Benchy", jobId: "t1"))
+        XCTAssertFalse(printing.title.isEmpty)
+        XCTAssertEqual(GlanceContent.menuBarStrip(printing, compact: true).title, "")
+        XCTAssertEqual(GlanceContent.menuBarStrip(printing, compact: true).systemImage, printing.systemImage)
+    }
+
+    @MainActor
+    func testAHiddenIconIsMentionedOnceAndTheAppOpensTheCard() throws {
+        try readme(contains: "If PrintGlance sees that macOS hid its icon, it tells you once.")
+        try readme(contains: "While the icon is hidden, open PrintGlance from Spotlight or Finder, and the print card opens in a window.")
+        XCTAssertEqual(GlanceModel.hiddenIconNoticeKey, "pg.menuBar.hiddenNoticeShown", "once ever, not once per launch")
+        XCTAssertTrue(GlanceCopy.hiddenIconNotice(compactOn: true, menuBarSettings: false).message
+            .contains("open PrintGlance from Spotlight or Finder to see the print card"))
+        XCTAssertEqual(CardWindow.reopenShows(SavedPrinters.empty.adding(.x2d())), .card)
+        XCTAssertEqual(CardWindow.reopenShows(.empty), .setup, "the Add Printer window opens while no printer is set up")
+    }
+
     func testPrinterLimit() throws {
         try readme(contains: "PrintGlance watches up to four printers.")
         XCTAssertEqual(SavedPrinters.maxCount, 4)
