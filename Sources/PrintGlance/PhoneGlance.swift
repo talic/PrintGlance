@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import Network
 
@@ -154,6 +155,251 @@ enum PrinterFetch {
     }
 }
 
+/// The iPhone app's one screen and its two sheets: the printers, what each last said, and Add, Edit, Save,
+/// Remove, and asking the printers. `PhoneScreen` only lays it out.
+@MainActor
+final class PhoneModel: ObservableObject {
+    enum Sheet: Identifiable, Equatable {
+        case add
+        /// The saved printer with this serial.
+        case edit(String)
+
+        var id: String {
+            switch self {
+            case .add: "add"
+            case let .edit(serial): "edit \(serial)"
+            }
+        }
+    }
+
+    /// Nil when signing left out the App Group; the screen says so and adds nothing.
+    let store: PhoneStore?
+    @Published private(set) var printers: [PrinterSettings] = []
+    @Published private(set) var statuses: [PhoneStatus] = []
+    /// Why each printer didn't answer the last look, by serial.
+    @Published private(set) var failures: [String: String] = [:]
+    @Published var sheet: Sheet?
+    /// The Add Printer sheet's entries.
+    @Published var form = PrinterSettings.empty
+    /// The Edit sheet's entries.
+    @Published var draft = PrinterSettings.empty
+    /// Nil until the first search ends.
+    @Published private(set) var found: [PrinterSettings]?
+    @Published private(set) var searching = false
+    @Published private(set) var connecting = false
+    @Published var alert: PhoneAlert?
+    /// An alert inside the open sheet, which covers the screen's.
+    @Published var sheetAlert: PhoneAlert?
+
+    private let fetch: @MainActor ([PrinterSettings]) async -> [String: PrinterFetch.Outcome]
+    private let scan: @MainActor () async -> [PrinterSettings]
+    private let reloadWidget: @MainActor () -> Void
+    private let now: @MainActor () -> Date
+    private var refreshing = false
+    private var connectTask: Task<Void, Never>?
+    /// Shown once the sheet has gone, so the two presentations don't collide.
+    private var alertAfterSheet: PhoneAlert?
+    /// Asked once the Edit sheet has gone, with what was saved.
+    private var askAfterSheet: PrinterSettings?
+
+    init(
+        store: PhoneStore?,
+        fetch: @escaping @MainActor ([PrinterSettings]) async -> [String: PrinterFetch.Outcome] = { await PrinterFetch.fetchAll($0) },
+        scan: @escaping @MainActor () async -> [PrinterSettings] = { await PrinterSearch.scan() },
+        reloadWidget: @escaping @MainActor () -> Void,
+        now: @escaping @MainActor () -> Date = { Date() }
+    ) {
+        self.store = store
+        self.fetch = fetch
+        self.scan = scan
+        self.reloadWidget = reloadWidget
+        self.now = now
+    }
+
+    // MARK: What the screen shows
+
+    func status(_ printer: PrinterSettings) -> PhoneStatus? {
+        statuses.first { $0.printer.id == printer.serial }
+    }
+
+    /// A printer's card at `now`, so it counts down between looks.
+    func lines(_ printer: PrinterSettings, now: Date) -> PhoneLines {
+        GlanceContent.phone(status(printer), printer: printer, now: now)
+    }
+
+    var hits: [PhoneHit] {
+        GlanceContent.phoneHits(found ?? [], saved: printers, form: form)
+    }
+
+    /// Why **Connect** is off: the typed serial is saved already.
+    var alreadyAdded: String? {
+        GlanceContent.phoneAlreadyAdded(form, saved: printers)
+    }
+
+    var canConnect: Bool {
+        !connecting && form.trimmed.isComplete && alreadyAdded == nil
+    }
+
+    var canSave: Bool {
+        draft.trimmed.isComplete
+    }
+
+    /// The Edit sheet's printer, by its saved name.
+    func editName(_ serial: String) -> String {
+        printers.first { $0.serial == serial }?.displayName ?? draft.displayName
+    }
+
+    // MARK: Actions
+
+    /// The screen appeared: with no printers, Add Printer opens at once, like the Mac's setup window.
+    func appeared() {
+        load()
+        if printers.isEmpty, store != nil { add() }
+    }
+
+    /// The app came to the front: ask every printer. The first search runs under iOS's Local Network question
+    /// and finds nothing until it is answered; answering makes the app active again, so look once more while
+    /// adding.
+    func becameActive() {
+        Task { await refresh() }
+        if case .add? = sheet, found?.isEmpty == true { Task { await search() } }
+    }
+
+    /// Opens the Add Printer sheet and searches, or says four is the limit.
+    func add() {
+        guard SavedPrinters(printers: printers, focusId: nil).canAdd else {
+            alert = GlanceCopy.phoneTooMany()
+            return
+        }
+        form = .empty
+        sheet = .add
+        Task { await search() }
+    }
+
+    func edit(_ printer: PrinterSettings) {
+        draft = printer
+        sheet = .edit(printer.serial)
+    }
+
+    /// A search result tapped in the Add Printer sheet.
+    func pick(_ hit: PhoneHit) {
+        form = form.picking(PrinterSettings(ip: hit.ip, serial: hit.serial, accessCode: "", name: ""), saved: printers)
+    }
+
+    /// Asks the printer in the form, and adds it only once it answers, like the Mac's Add Printer window.
+    /// If it doesn't, the sheet stays open with what was typed and says why. The task is for tests.
+    @discardableResult
+    func connect() -> Task<Void, Never>? {
+        guard let store else { return nil }
+        let printer = form.trimmed
+        guard SavedPrinters(printers: printers, focusId: nil).adding(printer).printers.contains(where: { $0.serial == printer.serial })
+        else {
+            sheetAlert = GlanceCopy.phoneTooMany()
+            return nil
+        }
+        connecting = true
+        let task = Task {
+            let outcome = await fetch([printer])[printer.serial] ?? .failed(nil)
+            // Cancel or a swipe down while it asked: add nothing.
+            guard !Task.isCancelled else { return }
+            connecting = false
+            guard case .printer = outcome else {
+                sheetAlert = GlanceCopy.phoneConnected(outcome, name: printer.displayName)
+                return
+            }
+            store.save(SavedPrinters(printers: store.printers, focusId: nil).adding(printer).printers)
+            store.record([printer.serial: outcome], at: now())
+            failures[printer.serial] = nil
+            load()
+            reloadWidget()
+            alertAfterSheet = GlanceCopy.phoneConnected(outcome, name: printer.displayName)
+            sheet = nil
+        }
+        connectTask = task
+        return task
+    }
+
+    /// Saves at once, so a printer that's off can still be renamed, then asks it once the sheet has gone.
+    func save(_ serial: String) {
+        guard let store else { return }
+        let printer = draft.trimmed
+        store.save(SavedPrinters(printers: printers, focusId: nil).replacing(printer, serial: serial).printers)
+        load()
+        askAfterSheet = printer
+        sheet = nil
+    }
+
+    /// Its saved status goes too. Closes its Edit sheet.
+    func remove(_ serial: String) {
+        store?.save(printers.filter { $0.serial != serial })
+        failures[serial] = nil
+        load()
+        reloadWidget()
+        if sheet == .edit(serial) { sheet = nil }
+    }
+
+    /// Cancel, a swipe down, or a finished Connect or Save: the sheet's `onDismiss`.
+    func sheetClosed() {
+        connectTask?.cancel()
+        connectTask = nil
+        connecting = false
+        if let next = alertAfterSheet {
+            alertAfterSheet = nil
+            alert = next
+        }
+        if let printer = askAfterSheet {
+            askAfterSheet = nil
+            Task {
+                let outcomes = await ask([printer])
+                if let outcome = outcomes[printer.serial], let saved = GlanceCopy.phoneSaved(outcome, name: printer.displayName) {
+                    alert = saved
+                }
+            }
+        }
+    }
+
+    /// One printer found that isn't saved yet, and no IP or serial typed: fill them in.
+    func search() async {
+        guard !searching else { return }
+        searching = true
+        let hits = await scan()
+        found = hits
+        searching = false
+        form = form.autoPicking(from: hits, saved: printers)
+    }
+
+    /// Pull to refresh and coming to the front: every printer at once.
+    func refresh() async {
+        guard !refreshing else { return }
+        refreshing = true
+        defer { refreshing = false }
+        await ask(printers)
+    }
+
+    private func load() {
+        printers = store?.printers ?? []
+        statuses = store?.statuses ?? []
+    }
+
+    /// Asks these saved printers at once and keeps what they said, or why they didn't answer.
+    @discardableResult
+    private func ask(_ targets: [PrinterSettings]) async -> [String: PrinterFetch.Outcome] {
+        guard let store, !targets.isEmpty else { return [:] }
+        let outcomes = await fetch(targets)
+        store.record(outcomes, at: now())
+        statuses = store.statuses
+        for (serial, outcome) in outcomes {
+            if case let .failed(reason) = outcome {
+                failures[serial] = GlanceCopy.phoneFetchFailed(reason: reason)
+            } else {
+                failures[serial] = nil
+            }
+        }
+        reloadWidget()
+        return outcomes
+    }
+}
+
 /// Finds printers on the iPhone's Wi-Fi. iOS allows the Mac's SSDP multicast only with Apple's approval,
 /// so this tries the MQTT port on each neighbor and reads the serial from the printer's certificate, whose
 /// common name is the serial. It never logs in and sends nothing; the access code is still typed.
@@ -292,7 +538,8 @@ struct PhoneLines: Equatable, Sendable {
     var short: String
     /// The menu bar's symbol for this state.
     var systemImage: String = "printer"
-    /// The color of the state line and bar, as on the Mac card. Nil keeps them plain.
+    /// The color of the state's symbol and the bar. The state's words stay gray: orange text on white is
+    /// too faint to read. Nil keeps them plain.
     var tint: PhoneTint? = nil
 }
 
@@ -395,8 +642,8 @@ extension GlanceContent {
         return lines
     }
 
-    /// Orange while paused and red once failed, like the Mac card's state line and bar. A canceled
-    /// print stays plain: nothing went wrong.
+    /// Orange while paused and red once failed, like the Mac card. A canceled print stays plain: nothing
+    /// went wrong.
     static func phoneTint(_ row: Printer) -> PhoneTint? {
         switch row.printState {
         case .paused: return .paused
@@ -449,6 +696,21 @@ extension GlanceContent {
             let end = status.at + TimeInterval(s) + 60
             return end > now ? min(soon, end) : soon
         }.min() ?? now + 3600
+    }
+
+    /// A status younger than this is fresh: the widget redraws it without asking the printer.
+    static let phoneFresh: TimeInterval = 60
+
+    /// The printers the widget asks when iOS reloads it: each one without a fresh status. The app reloads the
+    /// widget right after its own look, and asking again seconds later would take a second of the few
+    /// connections a Bambu printer allows. Empty when every status is fresh, so the widget only redraws. A
+    /// reload the widget scheduled itself comes at least a minute after a look (`phoneNextFetch`), so it asks.
+    static func phoneNeedsFetch(statuses: [PhoneStatus], printers: [PrinterSettings], now: Date) -> [PrinterSettings] {
+        printers.filter { printer in
+            guard let at = statuses.first(where: { $0.printer.id == printer.trimmed.serial })?.at else { return true }
+            // A status from the future (the clock moved back) isn't fresh either.
+            return !(0 ..< phoneFresh).contains(now.timeIntervalSince(at))
+        }
     }
 }
 

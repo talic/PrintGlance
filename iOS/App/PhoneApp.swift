@@ -10,75 +10,40 @@ struct PrintGlancePhone: App {
 
 /// The printers, what each last said, and how to add the widget. **+** opens the Add Printer sheet, and
 /// tapping a card opens its Edit sheet. Asking the printers here also gets the Local Network prompt out of
-/// the way, which the widget can't show.
+/// the way, which the widget can't show. Layout only: `PhoneModel` decides and acts.
 struct PhoneScreen: View {
-    private enum Sheet: Identifiable {
-        case add
-        /// The saved printer with this serial.
-        case edit(String)
-
-        var id: String {
-            switch self {
-            case .add: "add"
-            case let .edit(serial): "edit \(serial)"
-            }
-        }
-    }
-
-    private let store = PhoneStore.shared
-    @State private var printers: [PrinterSettings] = []
-    @State private var statuses: [PhoneStatus] = []
-    /// Why each printer didn't answer the last look, by serial.
-    @State private var failures: [String: String] = [:]
-    @State private var refreshing = false
-    @State private var sheet: Sheet?
-    /// The Add Printer sheet's entries.
-    @State private var form = PrinterSettings.empty
-    /// The Edit sheet's entries.
-    @State private var draft = PrinterSettings.empty
-    /// Nil until the first search ends.
-    @State private var found: [PrinterSettings]?
-    @State private var searching = false
-    @State private var connecting = false
-    @State private var connectTask: Task<Void, Never>?
+    @StateObject private var model = PhoneModel(store: .shared, reloadWidget: { WidgetCenter.shared.reloadAllTimelines() })
     @State private var confirmingRemove = false
-    @State private var alert: PhoneAlert?
-    /// An alert inside the open sheet, which covers this screen's.
-    @State private var sheetAlert: PhoneAlert?
-    /// Shown once the sheet has gone, so the two presentations don't collide.
-    @State private var alertAfterSheet: PhoneAlert?
-    /// Asked once the Edit sheet has gone, with what was saved.
-    @State private var askAfterSheet: PrinterSettings?
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
         NavigationStack {
             Form {
-                if store == nil {
+                if model.store == nil {
                     Section {
                         Text("The widget can't read what this app saves. In Xcode, give both targets the App Group \(PhoneStore.appGroup ?? "in PGAppGroup"), then build again.")
                     }
                 }
-                if printers.isEmpty {
+                if model.printers.isEmpty {
                     Section {
                         ContentUnavailableView {
                             Label("No Printers", systemImage: "printer")
                         } description: {
                             Text("Add your printer to see its progress here and in the widget.")
                         } actions: {
-                            Button("Add Printer") { add() }
+                            Button("Add Printer") { model.add() }
                                 .buttonStyle(.borderedProminent)
-                                .disabled(store == nil)
+                                .disabled(model.store == nil)
                         }
                     }
                 } else {
                     Section {
-                        ForEach(printers, id: \.serial) { printer in
-                            Button { edit(printer) } label: { card(printer) }
+                        ForEach(model.printers, id: \.serial) { printer in
+                            Button { model.edit(printer) } label: { card(printer) }
                                 .tint(.primary)
                                 .accessibilityHint("Change or remove this printer.")
                                 .swipeActions {
-                                    Button("Remove", role: .destructive) { remove(printer.serial) }
+                                    Button("Remove", role: .destructive) { model.remove(printer.serial) }
                                 }
                         }
                     } header: {
@@ -94,45 +59,41 @@ struct PhoneScreen: View {
             .navigationTitle("PrintGlance")
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
-                    Button { add() } label: { Label("Add Printer", systemImage: "plus") }
-                        .disabled(store == nil)
+                    Button { model.add() } label: { Label("Add Printer", systemImage: "plus") }
+                        .disabled(model.store == nil)
                 }
             }
-            .refreshable { await refresh() }
-            .alert(alert?.title ?? "", isPresented: Binding(get: { alert != nil }, set: { if !$0 { alert = nil } })) {
+            .refreshable { await model.refresh() }
+            .alert(model.alert?.title ?? "", isPresented: shown($model.alert)) {
                 Button("OK") {}
             } message: {
-                Text(alert?.message ?? "")
+                Text(model.alert?.message ?? "")
             }
         }
-        .sheet(item: $sheet, onDismiss: { sheetClosed() }) { sheet in
+        .sheet(item: $model.sheet, onDismiss: { model.sheetClosed() }) { sheet in
             switch sheet {
             case .add: addSheet
             case let .edit(serial): editSheet(serial)
             }
         }
-        .onAppear {
-            load()
-            if printers.isEmpty, store != nil { add() }
-        }
+        .onAppear { model.appeared() }
         .onChange(of: phase) {
-            guard phase == .active else { return }
-            Task { await refresh() }
-            // The first search runs under iOS's Local Network question and finds nothing until it is
-            // answered; answering makes the app active again, so look once more while adding.
-            if case .add? = sheet, found?.isEmpty == true { Task { await search() } }
+            if phase == .active { model.becameActive() }
         }
     }
 
     // MARK: Screens
 
+    /// Redrawn each minute, so the time left counts down between looks.
     private func card(_ printer: PrinterSettings) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            PhoneCard(lines: GlanceContent.phone(status(printer), printer: printer, now: Date()), showsExtra: true)
-            if let failure = failures[printer.serial] {
-                Text(failure)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+        TimelineView(.everyMinute) { context in
+            VStack(alignment: .leading, spacing: 6) {
+                PhoneCard(lines: model.lines(printer, now: context.date), showsExtra: true)
+                if let failure = model.failures[printer.serial] {
+                    Text(failure)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
         }
         .padding(.vertical, 4)
@@ -145,71 +106,65 @@ struct PhoneScreen: View {
             Form {
                 Group {
                     Section {
-                        if searching {
+                        if model.searching {
                             HStack(spacing: 8) {
                                 ProgressView()
                                 Text("Searching…")
                             }
-                        } else if found?.isEmpty == true {
+                        } else if model.found?.isEmpty == true {
                             Text("No printers found on this Wi-Fi.")
                         }
-                        ForEach(GlanceContent.phoneHits(found ?? [], saved: printers, form: form), id: \.serial) { hit in
+                        ForEach(model.hits, id: \.serial) { hit in
                             hitRow(hit)
                         }
-                        Button(found == nil ? "Search for Printers" : "Search Again") { Task { await search() } }
-                            .disabled(searching)
+                        Button(model.found == nil ? "Search for Printers" : "Search Again") { Task { await model.search() } }
+                            .disabled(model.searching)
                     } header: {
                         Text("Printers on this Wi-Fi")
                     } footer: {
                         Text("A printer you haven't added shows its serial number. On the printer screen, open Settings and look on the LAN or Network page or in device info. It's also on the sticker on the printer.")
                     }
                     Section {
-                        field("IP address", $form.ip)
+                        field("IP address", $model.form.ip)
                             .keyboardType(.numbersAndPunctuation)
-                        field("Serial number", $form.serial)
+                        field("Serial number", $model.form.serial)
                             .textInputAutocapitalization(.characters)
                     } header: {
                         Text("Printer")
                     } footer: {
-                        if let added = GlanceContent.phoneAlreadyAdded(form, saved: printers) {
+                        if let added = model.alreadyAdded {
                             Text(added)
                         }
                     }
-                    codeSection($form.accessCode)
+                    codeSection($model.form.accessCode)
                     Section {
-                        field("Name", $form.name, prompt: "Optional")
+                        field("Name", $model.form.name, prompt: "Optional")
                     }
                 }
-                .disabled(connecting)
+                .disabled(model.connecting)
             }
             .navigationTitle("Add Printer")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { sheet = nil }
+                    Button("Cancel") { model.sheet = nil }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(connecting ? "Connecting…" : "Connect") { connect() }
-                        .disabled(
-                            connecting || !form.trimmed.isComplete
-                                || GlanceContent.phoneAlreadyAdded(form, saved: printers) != nil
-                        )
+                    Button(model.connecting ? "Connecting…" : "Connect") { model.connect() }
+                        .disabled(!model.canConnect)
                 }
             }
-            .alert(
-                sheetAlert?.title ?? "",
-                isPresented: Binding(get: { sheetAlert != nil }, set: { if !$0 { sheetAlert = nil } })
-            ) {
+            .alert(model.sheetAlert?.title ?? "", isPresented: shown($model.sheetAlert)) {
                 Button("OK") {}
             } message: {
-                Text(sheetAlert?.message ?? "")
+                Text(model.sheetAlert?.message ?? "")
             }
         }
     }
 
     private func hitRow(_ hit: PhoneHit) -> some View {
         Button {
-            form = form.picking(PrinterSettings(ip: hit.ip, serial: hit.serial, accessCode: "", name: ""), saved: printers)
+            model.pick(hit)
         } label: {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
@@ -237,18 +192,18 @@ struct PhoneScreen: View {
     /// The serial stays as it is: it's what the printer answers to.
     @ViewBuilder
     private func editSheet(_ serial: String) -> some View {
-        let name = printers.first { $0.serial == serial }?.displayName ?? draft.displayName
+        let name = model.editName(serial)
         let removal = GlanceCopy.phoneRemove(name: name)
         NavigationStack {
             Form {
                 Section {
                     LabeledContent("Serial number", value: serial)
-                    field("IP address", $draft.ip)
+                    field("IP address", $model.draft.ip)
                         .keyboardType(.numbersAndPunctuation)
                 }
-                codeSection($draft.accessCode)
+                codeSection($model.draft.accessCode)
                 Section {
-                    field("Name", $draft.name, prompt: "Optional")
+                    field("Name", $model.draft.name, prompt: "Optional")
                 }
                 Section {
                     Button("Remove Printer", role: .destructive) { confirmingRemove = true }
@@ -258,18 +213,15 @@ struct PhoneScreen: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { sheet = nil }
+                    Button("Cancel") { model.sheet = nil }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { save(serial) }
-                        .disabled(!draft.trimmed.isComplete)
+                    Button("Save") { model.save(serial) }
+                        .disabled(!model.canSave)
                 }
             }
             .confirmationDialog(removal.title, isPresented: $confirmingRemove, titleVisibility: .visible) {
-                Button("Remove Printer", role: .destructive) {
-                    remove(serial)
-                    sheet = nil
-                }
+                Button("Remove Printer", role: .destructive) { model.remove(serial) }
             } message: {
                 Text(removal.message)
             }
@@ -305,133 +257,8 @@ struct PhoneScreen: View {
         }
     }
 
-    // MARK: Actions
-
-    private func status(_ printer: PrinterSettings) -> PhoneStatus? {
-        statuses.first { $0.printer.id == printer.serial }
-    }
-
-    private func load() {
-        printers = store?.printers ?? []
-        statuses = store?.statuses ?? []
-    }
-
-    /// Opens the Add Printer sheet and searches, or says four is the limit.
-    private func add() {
-        guard SavedPrinters(printers: printers, focusId: nil).canAdd else {
-            alert = GlanceCopy.phoneTooMany()
-            return
-        }
-        form = .empty
-        sheet = .add
-        Task { await search() }
-    }
-
-    private func edit(_ printer: PrinterSettings) {
-        draft = printer
-        sheet = .edit(printer.serial)
-    }
-
-    /// Asks the printer in the form, and adds it only once it answers, like the Mac's Add Printer window.
-    /// If it doesn't, the sheet stays open with what was typed and says why.
-    private func connect() {
-        guard let store else { return }
-        let printer = form.trimmed
-        guard SavedPrinters(printers: printers, focusId: nil).adding(printer).printers.contains(where: { $0.serial == printer.serial })
-        else {
-            sheetAlert = GlanceCopy.phoneTooMany()
-            return
-        }
-        connecting = true
-        connectTask = Task {
-            let outcome = await PrinterFetch.fetch(printer)
-            // Cancel or a swipe down while it asked: add nothing.
-            guard !Task.isCancelled else { return }
-            connecting = false
-            guard case .printer = outcome else {
-                sheetAlert = GlanceCopy.phoneConnected(outcome, name: printer.displayName)
-                return
-            }
-            store.save(SavedPrinters(printers: store.printers, focusId: nil).adding(printer).printers)
-            store.record([printer.serial: outcome], at: Date())
-            failures[printer.serial] = nil
-            load()
-            WidgetCenter.shared.reloadAllTimelines()
-            alertAfterSheet = GlanceCopy.phoneConnected(outcome, name: printer.displayName)
-            sheet = nil
-        }
-    }
-
-    /// Saves at once, so a printer that's off can still be renamed, then asks it once the sheet has gone.
-    private func save(_ serial: String) {
-        guard let store else { return }
-        let printer = draft.trimmed
-        store.save(SavedPrinters(printers: printers, focusId: nil).replacing(printer, serial: serial).printers)
-        load()
-        askAfterSheet = printer
-        sheet = nil
-    }
-
-    private func remove(_ serial: String) {
-        store?.save(printers.filter { $0.serial != serial })
-        failures[serial] = nil
-        load()
-        WidgetCenter.shared.reloadAllTimelines()
-    }
-
-    /// Cancel, a swipe down, or a finished Connect or Save.
-    private func sheetClosed() {
-        connectTask?.cancel()
-        connectTask = nil
-        connecting = false
-        if let next = alertAfterSheet {
-            alertAfterSheet = nil
-            alert = next
-        }
-        if let printer = askAfterSheet {
-            askAfterSheet = nil
-            Task {
-                let outcomes = await ask([printer])
-                if let outcome = outcomes[printer.serial], let saved = GlanceCopy.phoneSaved(outcome, name: printer.displayName) {
-                    alert = saved
-                }
-            }
-        }
-    }
-
-    /// One printer found that isn't saved yet, and no IP or serial typed: fill them in.
-    private func search() async {
-        guard !searching else { return }
-        searching = true
-        let hits = await PrinterSearch.scan()
-        found = hits
-        searching = false
-        form = form.autoPicking(from: hits, saved: printers)
-    }
-
-    /// Pull to refresh and coming to the front: every printer at once.
-    private func refresh() async {
-        guard !refreshing else { return }
-        refreshing = true
-        defer { refreshing = false }
-        await ask(printers)
-    }
-
-    /// Asks these saved printers at once and keeps what they said, or why they didn't answer.
-    @discardableResult
-    private func ask(_ targets: [PrinterSettings]) async -> [String: PrinterFetch.Outcome] {
-        guard let store, !targets.isEmpty else { return [:] }
-        let outcomes = await PrinterFetch.fetchAll(targets)
-        store.record(outcomes, at: Date())
-        statuses = store.statuses
-        for (serial, outcome) in outcomes {
-            if case let .failed(reason) = outcome {
-                failures[serial] = GlanceCopy.phoneFetchFailed(reason: reason)
-            } else {
-                failures[serial] = nil
-            }
-        }
-        WidgetCenter.shared.reloadAllTimelines()
-        return outcomes
+    /// Shows an alert while there is one, and clears it when it closes.
+    private func shown(_ alert: Binding<PhoneAlert?>) -> Binding<Bool> {
+        Binding(get: { alert.wrappedValue != nil }, set: { if !$0 { alert.wrappedValue = nil } })
     }
 }

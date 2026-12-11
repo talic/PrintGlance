@@ -5,6 +5,8 @@ struct PhoneCard: View {
     var lines: PhoneLines
     /// Layer and filament, where there is room: the medium widget and the app.
     var showsExtra = false
+    /// The finish time's size, which follows the iPhone's text size. The Mac has none, so it stays 28.
+    @ScaledMetric(relativeTo: .title) private var heroSize: CGFloat = 28
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -12,15 +14,23 @@ struct PhoneCard: View {
                 .font(.headline)
                 .lineLimit(1)
             if !lines.state.isEmpty {
-                Text(lines.state)
-                    .font(.subheadline)
-                    .foregroundStyle(lines.tint.map { AnyShapeStyle($0.color) } ?? AnyShapeStyle(.secondary))
-                    .lineLimit(1)
+                // The color goes on the symbol: orange words on white are too faint to read.
+                HStack(spacing: 4) {
+                    if let tint = lines.tint {
+                        Image(systemName: lines.systemImage)
+                            .foregroundStyle(tint.color)
+                            .accessibilityHidden(true)
+                    }
+                    Text(lines.state)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                .font(.subheadline)
             }
             Spacer(minLength: 2)
             if let hero = lines.hero {
                 Text(hero)
-                    .font(.system(size: 28, weight: .semibold))
+                    .font(.system(size: heroSize, weight: .semibold))
                     .monospacedDigit()
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)

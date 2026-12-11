@@ -303,6 +303,42 @@ final class PhoneGlanceTests: XCTestCase {
         XCTAssertEqual(next(Rows.printing(), nearlyDone), 6 * 60, "just after the first finish time, to catch Finished")
     }
 
+    /// The app reloads the widget right after its own look; asking the printer again seconds later would take
+    /// another of the few connections it allows.
+    func testTheWidgetDoesNotAskAPrinterTheAppJustAsked() {
+        let p1s = PrinterSettings(ip: "192.0.2.12", serial: "01P00A000000001", accessCode: "c0de", name: "P1S")
+        var x2dRow = Rows.printing()
+        x2dRow.id = PrinterSettings.x2d().serial
+        var p1sRow = Rows.idle()
+        p1sRow.id = p1s.serial
+        let statuses = [PhoneStatus(printer: x2dRow, at: fetched), PhoneStatus(printer: p1sRow, at: fetched - 3600)]
+        func asks(_ now: Date, _ statuses: [PhoneStatus] = statuses) -> [String] {
+            GlanceContent.phoneNeedsFetch(statuses: statuses, printers: [.x2d(), p1s], now: now).map(\.serial)
+        }
+        XCTAssertEqual(asks(fetched + 2), [p1s.serial], "the X2D answered the app 2 s ago; the P1S an hour ago")
+        XCTAssertEqual(asks(fetched + 2, [PhoneStatus(printer: x2dRow, at: fetched), PhoneStatus(printer: p1sRow, at: fetched)]), [],
+                       "every status fresh: the widget only redraws")
+        XCTAssertEqual(asks(fetched + 59, [PhoneStatus(printer: x2dRow, at: fetched)]), [p1s.serial], "never reached: asked")
+        XCTAssertEqual(asks(fetched + 60), ["20P9AJ5B0700123", p1s.serial], "a minute on, it asks again")
+        XCTAssertEqual(asks(fetched - 600), ["20P9AJ5B0700123", p1s.serial], "a status from the future (the clock moved back) isn't fresh")
+        XCTAssertEqual(asks(fetched, []), ["20P9AJ5B0700123", p1s.serial])
+        var spaced = PrinterSettings.x2d()
+        spaced.serial = " 20P9AJ5B0700123 "
+        XCTAssertEqual(GlanceContent.phoneNeedsFetch(statuses: statuses, printers: [spaced], now: fetched + 2), [], "serials match trimmed")
+    }
+
+    /// A reload the widget scheduled itself always asks, so it never misses Finished.
+    func testAScheduledReloadIsNeverFresh() {
+        for seconds in [1, 30, 59, 60, 84 * 60] {
+            var row = Rows.printing()
+            row.id = PrinterSettings.x2d().serial
+            row.remainingS = seconds
+            let statuses = [PhoneStatus(printer: row, at: fetched)]
+            let next = GlanceContent.phoneNextFetch(statuses, now: fetched)
+            XCTAssertEqual(GlanceContent.phoneNeedsFetch(statuses: statuses, printers: [.x2d()], now: next), [.x2d()], "\(seconds) s left")
+        }
+    }
+
     func testFailureSaysWhatToCheckOnTheIPhone() {
         XCTAssertEqual(
             GlanceCopy.phoneFetchFailed(reason: "connect timed out"),
