@@ -84,13 +84,16 @@ struct PhoneScreen: View {
 
     // MARK: Screens
 
+    /// Redrawn each minute, so the time left counts down between looks.
     private func card(_ printer: PrinterSettings) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            PhoneCard(lines: model.lines(printer, now: Date()), showsExtra: true)
-            if let failure = model.failures[printer.serial] {
-                Text(failure)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+        TimelineView(.everyMinute) { context in
+            VStack(alignment: .leading, spacing: 6) {
+                PhoneCard(lines: model.lines(printer, now: context.date), showsExtra: true)
+                if let failure = model.failures[printer.serial] {
+                    Text(failure)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
         }
         .padding(.vertical, 4)
