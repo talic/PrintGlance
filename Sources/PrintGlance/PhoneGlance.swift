@@ -538,7 +538,8 @@ struct PhoneLines: Equatable, Sendable {
     var short: String
     /// The menu bar's symbol for this state.
     var systemImage: String = "printer"
-    /// The color of the state line and bar, as on the Mac card. Nil keeps them plain.
+    /// The color of the state's symbol and the bar. The state's words stay gray: orange text on white is
+    /// too faint to read. Nil keeps them plain.
     var tint: PhoneTint? = nil
 }
 
@@ -641,8 +642,8 @@ extension GlanceContent {
         return lines
     }
 
-    /// Orange while paused and red once failed, like the Mac card's state line and bar. A canceled
-    /// print stays plain: nothing went wrong.
+    /// Orange while paused and red once failed, like the Mac card. A canceled print stays plain: nothing
+    /// went wrong.
     static func phoneTint(_ row: Printer) -> PhoneTint? {
         switch row.printState {
         case .paused: return .paused

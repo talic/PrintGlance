@@ -14,10 +14,18 @@ struct PhoneCard: View {
                 .font(.headline)
                 .lineLimit(1)
             if !lines.state.isEmpty {
-                Text(lines.state)
-                    .font(.subheadline)
-                    .foregroundStyle(lines.tint.map { AnyShapeStyle($0.color) } ?? AnyShapeStyle(.secondary))
-                    .lineLimit(1)
+                // The color goes on the symbol: orange words on white are too faint to read.
+                HStack(spacing: 4) {
+                    if let tint = lines.tint {
+                        Image(systemName: lines.systemImage)
+                            .foregroundStyle(tint.color)
+                            .accessibilityHidden(true)
+                    }
+                    Text(lines.state)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                .font(.subheadline)
             }
             Spacer(minLength: 2)
             if let hero = lines.hero {
