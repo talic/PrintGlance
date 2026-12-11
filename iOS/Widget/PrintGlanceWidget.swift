@@ -26,8 +26,9 @@ struct Entry: TimelineEntry {
     var cards: [PhoneLines]
 }
 
-/// Asks the printers each time iOS reloads the widget. Off their Wi-Fi the asks fail fast and the widget
-/// keeps the last statuses, which the app also saves when it asks.
+/// Asks the printers each time iOS reloads the widget, except those the app asked in the last minute: it
+/// reloads the widget right after its own look. Off their Wi-Fi the asks fail fast and the widget keeps the
+/// last statuses, which the app also saves when it asks.
 struct Provider: AppIntentTimelineProvider {
     func placeholder(in context: Context) -> Entry {
         let x2d = PrinterSettings(ip: "", serial: "", accessCode: "", name: "X2D")
@@ -45,8 +46,9 @@ struct Provider: AppIntentTimelineProvider {
     func timeline(for configuration: PrinterIntent, in context: Context) async -> Timeline<Entry> {
         let store = PhoneStore.shared
         let printers = store?.printers ?? []
-        if let store, !printers.isEmpty {
-            store.record(await PrinterFetch.fetchAll(printers), at: Date())
+        if let store {
+            let stale = GlanceContent.phoneNeedsFetch(statuses: store.statuses, printers: printers, now: Date())
+            if !stale.isEmpty { store.record(await PrinterFetch.fetchAll(stale), at: Date()) }
         }
         let statuses = store?.statuses ?? []
         let now = Date()

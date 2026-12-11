@@ -696,6 +696,21 @@ extension GlanceContent {
             return end > now ? min(soon, end) : soon
         }.min() ?? now + 3600
     }
+
+    /// A status younger than this is fresh: the widget redraws it without asking the printer.
+    static let phoneFresh: TimeInterval = 60
+
+    /// The printers the widget asks when iOS reloads it: each one without a fresh status. The app reloads the
+    /// widget right after its own look, and asking again seconds later would take a second of the few
+    /// connections a Bambu printer allows. Empty when every status is fresh, so the widget only redraws. A
+    /// reload the widget scheduled itself comes at least a minute after a look (`phoneNextFetch`), so it asks.
+    static func phoneNeedsFetch(statuses: [PhoneStatus], printers: [PrinterSettings], now: Date) -> [PrinterSettings] {
+        printers.filter { printer in
+            guard let at = statuses.first(where: { $0.printer.id == printer.trimmed.serial })?.at else { return true }
+            // A status from the future (the clock moved back) isn't fresh either.
+            return !(0 ..< phoneFresh).contains(now.timeIntervalSince(at))
+        }
+    }
 }
 
 extension PrinterSettings {
