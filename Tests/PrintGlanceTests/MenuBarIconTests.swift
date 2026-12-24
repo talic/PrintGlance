@@ -179,4 +179,28 @@ final class MenuBarIconModelTests: XCTestCase {
         XCTAssertEqual(GlanceModel.hiddenIconNoticeKey, "pg.menuBar.hiddenNoticeShown")
         XCTAssertEqual(GlanceModel.compactMenuBarKey, "pg.menuBar.compact")
     }
+
+    /// Printer reports arrive as main queue blocks. The watch decides in one too, so an alert opened right there
+    /// would keep them waiting until someone closes it.
+    func testReportsKeepArrivingWhileTheNoticeIsOpen() {
+        @MainActor final class Seen { var report = false }
+        _ = NSApplication.shared
+        let seen = Seen()
+        let closed = expectation(description: "the alert closed")
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                MenuBarIcon.openAlert {
+                    DispatchQueue.main.async { MainActor.assumeIsolated { seen.report = true } }
+                    // Stands in for the alert: a nested run loop in the mode `runModal` uses.
+                    let deadline = Date().addingTimeInterval(1)
+                    while !seen.report, Date() < deadline {
+                        RunLoop.main.run(mode: .modalPanel, before: Date().addingTimeInterval(0.05))
+                    }
+                    XCTAssertTrue(seen.report, "a report waited for the alert to close")
+                    closed.fulfill()
+                }
+            }
+        }
+        wait(for: [closed], timeout: 5)
+    }
 }
