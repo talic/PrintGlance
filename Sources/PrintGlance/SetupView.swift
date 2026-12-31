@@ -32,6 +32,7 @@ final class SetupFlow: ObservableObject {
     @Published var openAtLogin = true
     @Published var loginNeedsApproval = false
     var dismiss: () -> Void = {}
+    var preview: StripPresentation? { model?.strip }
     private weak var model: GlanceModel?
     private let discover: @Sendable () async -> [PrinterDiscovery.Hit]
     private var scanTask: Task<Void, Never>?
@@ -314,6 +315,12 @@ struct SetupView: View {
                 .font(.headline)
             Text("PrintGlance is in your menu bar. Click it to see your print.")
                 .fixedSize(horizontal: false, vertical: true)
+            if let preview = flow.preview {
+                StripLabel(strip: preview)
+                    .padding(.horizontal, 10).padding(.vertical, 4)
+                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+                    .accessibilityLabel("Menu bar preview, " + preview.accessibilityLabel)
+            }
             Text(GlanceCopy.keepIconInView)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

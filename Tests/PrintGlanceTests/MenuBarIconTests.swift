@@ -146,6 +146,22 @@ final class MenuBarIconTests: XCTestCase {
 /// The model's side: the compact icon preference and the once-ever notice.
 @MainActor
 final class MenuBarIconModelTests: XCTestCase {
+    func testProgressModeAndAttentionSurviveSelection() throws {
+        let h = ModelHarness(self)
+        let links = h.add(.x2d(), .p1s())
+        links.forEach { $0.accept() }
+        links[0].report(Report.running())
+        links[1].report(Report.state("FAILED"))
+        h.model.menuMode = .progress
+        XCTAssertEqual(h.model.strip.title, "\u{2007}52%")
+        XCTAssertTrue(h.model.strip.attention)
+        XCTAssertTrue(h.model.strip.accessibilityLabel.contains("P1S, Failed"))
+        links[1].report(Report.state("IDLE"))
+        XCTAssertFalse(h.model.strip.attention)
+        h.relaunch()
+        XCTAssertEqual(h.model.menuMode, .progress)
+    }
+
     func testCompactIconIsOffUntilTurnedOnAndStaysOn() throws {
         let h = ModelHarness(self)
         XCTAssertFalse(h.model.compactMenuBar)

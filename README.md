@@ -13,12 +13,12 @@ See your Bambu Lab print's progress and finish time in the Mac menu bar. You do 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/print-card-dark.png">
-    <img src="docs/print-card-light.png" alt="Print card for a running print on the X2D: finish time 16:25, 1h 24m left, 52%, layer 18 of 29, PLA Matte. Below, three printers: X2D printing, P1S paused, A1 mini idle" width="248">
+    <img src="docs/print-card-light.png" alt="Print card for a running print on the X2D: finish time 16:25, 1h 24m left, 52%, layer 18 of 29, PLA Matte. Below, three printers: X2D printing, P1S paused, A1 mini idle" width="272">
   </picture>
   &nbsp;&nbsp;
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/paused-card-dark.png">
-    <img src="docs/paused-card-light.png" alt="Print card for a paused print: Filament ran out in AMS A, slot 1, and The filament cutter is stuck, each over its error code with a Look up link. Then 52%, layer 18 of 29, 1h 24m left, and the AMS slots" width="248">
+    <img src="docs/paused-card-light.png" alt="Print card for a paused print: Filament ran out in AMS A, slot 1, and The filament cutter is stuck, each over its error code with a Look up link. Then 52%, layer 18 of 29, 1h 24m left, and the AMS slots" width="272">
   </picture>
 </p>
 
@@ -58,7 +58,9 @@ The Mac and the printer must be on the same Wi-Fi network. Guest Wi-Fi that isol
 
 PrintGlance has no Dock icon. It lives in the menu bar as a printer icon. Until you add a printer, **Set Up** shows next to it. If you do not see the icon, turn PrintGlance on in **System Settings > Menu Bar**.
 
-When the menu bar is full, macOS hides the icons that don't fit. To keep the PrintGlance icon in view, hold Command and drag it to the right. Icons further right stay visible longest. To make it take less room, click **…** and turn on **Compact Menu Bar Icon**. The menu bar then shows only the icon, without the percent and finish time. If PrintGlance sees that macOS hid its icon, it tells you once. While the icon is hidden, open PrintGlance from Spotlight or Finder, and the print card opens in a window.
+In **… > Settings… > General**, **Detailed** shows progress and finish time. **Progress** keeps the percentage during printing. A triangle in any mode flags another printer that needs attention. Hover over the icon for its name. Open the card and click an AMS heading to see the slots during printing. The affected group opens automatically on a confirmed runout.
+
+When the menu bar is full, macOS hides the icons that don't fit. To keep the PrintGlance icon in view, hold Command and drag it to the right. Icons further right stay visible longest. To make it take less room, open **Settings…**, choose **General** and select **Compact**. The menu bar then shows only the icon, without the percent and finish time. If PrintGlance sees that macOS hid its icon, it tells you once. While the icon is hidden, open PrintGlance from Spotlight or Finder, and the print card opens in a window.
 
 ## Connect to your printer
 
@@ -93,7 +95,7 @@ Click the printer icon to open the print card.
 | Finished | A checkmark and how long ago it finished, such as **40m ago**. After 2 hours, only the checkmark | How long ago it finished, such as **40m ago**. After 2 hours, the time it finished instead, such as **14:02 yesterday**. Then how long the print took, such as **Took 4h 43m**, when PrintGlance saw it start and finish, and the AMS trays. If PrintGlance was not running when the print finished, no time |
 | Failed | An X | **Failed**, the reason as for Paused, and the error code with **Look up**. Then how far it got, such as **Stopped at 52% · Layer 18 / 29**, and the AMS trays. The **Print Failed** notice starts with the reason and ends with the error code |
 | Canceled | A stop icon | **Canceled**, in gray. Then how far it got, such as **Stopped at 52% · Layer 18 / 29**, and the AMS trays. The printer reports a canceled print as failed, but PrintGlance tells them apart and sends no **Print Failed** notice |
-| Idle | A printer icon | The printer name and each slot, named like the printer screen (**A1**…**D4**, **HT-A**, **External**): color, filament, and remaining percent, or **Empty**. An external spool shows no percent, because the printer can't measure it. An empty external holder isn't listed. Slots sit under a header such as **AMS A · Dry** or **AMS B · 23%** when there is more than one AMS or the AMS reports humidity. The humidity is orange when the AMS is humid: **Humid**, or 60% and up |
+| Idle | A printer icon | The printer name and each slot, named like the printer screen (**A1**…**D4**, **HT-A**, **External**): color, filament, and remaining percent, or **Empty**. An external spool shows no percent, because the printer can't measure it. An empty external holder isn't listed. Slots sit under a header such as **AMS A · Dry** or **AMS B · Humidity 23%** when there is more than one AMS or the AMS reports humidity. An orange symbol appears when the AMS is humid: **Humid**, or 60% and up |
 | Offline | A Wi-Fi icon with a slash if the printer was printing or paused, rejected its access code, or answers but sends no status when asked again. Otherwise a moon: the printer is probably switched off | When PrintGlance last heard from the printer, such as **Last update 14:02**, and what it was doing: **Was printing · 52% · Layer 18 / 29** with **Expected to finish 16:25**, or **Was paused at 52%**. Then why PrintGlance cannot reach the printer, when it knows. With the moon, the card says **It may be switched off.** A printer that answers but sends no status when asked again says **Connected, but the printer hasn't sent its status.** PrintGlance keeps asking, less and less often |
 
 While PrintGlance connects, **…** shows next to the printer icon.
@@ -130,15 +132,15 @@ To save the list, click **Export CSV**. To clear it, click **Clear History…** 
 
 ## Turn on notifications
 
-Click **…** and open **Notifications**. Turn on the events you want:
+Choose **… > Settings… > Notifications**. Turn on the events you want:
 
 - **Print Paused**
 - **Print Failed**
 - **Print Finished**
-- **Print Finishing Soon**, shown with how early, such as **Print Finishing Soon (10 Min Before)**
+- **Print Finishing Soon**, shown with how early, such as **10 Minutes Before**
 - **Lost Connection**
 - **Low Filament**
-- **Quiet Hours**, shown with its hours, such as **Quiet Hours (10 PM–7 AM)** or **Quiet Hours (Off)**
+- **Quiet Hours**, shown with its hours, such as **10 PM–7 AM** or **Off**
 
 **Quiet Hours** starts turned off. The others start turned on.
 
@@ -164,7 +166,7 @@ Notices stay on this Mac. They do not appear on iPhone.
 
 ## Start PrintGlance when you log in
 
-To start PrintGlance when you log in, click **…** and turn on **Open at Login**. PrintGlance also offers this after you add your first printer. If macOS needs your approval, allow PrintGlance in **System Settings > General > Login Items**.
+To start PrintGlance when you log in, choose **… > Settings… > General** and turn on **Open at Login**. PrintGlance also offers this after you add your first printer. If macOS needs your approval, allow PrintGlance in **System Settings > General > Login Items**.
 
 To quit, click **…** and choose **Quit PrintGlance**.
 
@@ -172,7 +174,7 @@ To quit, click **…** and choose **Quit PrintGlance**.
 
 Once a day PrintGlance checks GitHub. When a newer version is on GitHub, the print card shows **Update available**.
 
-To check now, click **…** and choose **PrintGlance** followed by its version number. The card shows **Update available**, or **PrintGlance is up to date**.
+To check now, click **…** and choose **Check for Updates…**. The card shows **Update available**, or **PrintGlance is up to date**.
 
 Click **Update available**. PrintGlance downloads the new version and checks that its developer signed it. Then it replaces itself and opens again. Your printers, settings, and history stay. If the card says **Can't install the update**, try again later.
 

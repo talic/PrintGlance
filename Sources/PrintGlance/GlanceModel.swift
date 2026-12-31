@@ -53,9 +53,15 @@ final class GlanceModel: ObservableObject {
             withdrawTurnedOff(was: oldValue)
         }
     }
-    /// Compact Menu Bar Icon: the menu bar shows the state icon alone, without the percent and finish time.
-    @Published var compactMenuBar: Bool {
-        didSet { defaults.set(compactMenuBar, forKey: Self.compactMenuBarKey) }
+    @Published var menuMode: MenuBarMode {
+        didSet {
+            defaults.set(menuMode.rawValue, forKey: "pg.menuBar.mode")
+            defaults.set(compactMenuBar, forKey: Self.compactMenuBarKey)
+        }
+    }
+    var compactMenuBar: Bool {
+        get { menuMode == .compact }
+        set { menuMode = newValue ? .compact : .detailed }
     }
     /// The user turned PrintGlance's notifications off in System Settings.
     @Published private(set) var notificationsOff = false
@@ -164,7 +170,8 @@ final class GlanceModel: ObservableObject {
         let prefs = PrintNotifyPrefs.load(defaults)
         self.settings = settings
         self.notifyPrefs = prefs
-        self.compactMenuBar = defaults.bool(forKey: Self.compactMenuBarKey)
+        self.menuMode = defaults.string(forKey: "pg.menuBar.mode").flatMap(MenuBarMode.init(rawValue:))
+            ?? (defaults.bool(forKey: Self.compactMenuBarKey) ? .compact : .detailed)
         self.notify = PrintNotify(prefs: prefs)
         PrintNotify.forgetStamps(defaults)
         self.jobLogURL = jobLogURL
@@ -238,14 +245,14 @@ final class GlanceModel: ObservableObject {
     }
 
     var strip: StripPresentation {
-        GlanceContent.menuBarStrip(
+        GlanceContent.menuPresentation(
             GlanceContent.strip(
                 content.result,
                 occupancyEndedAt: occupancyEndedAt,
                 now: occupancyNow,
                 feedDownReason: feedDownReason
             ),
-            compact: compactMenuBar
+            result: content.result, mode: menuMode
         )
     }
 

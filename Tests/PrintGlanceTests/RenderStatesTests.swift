@@ -114,7 +114,7 @@ final class RenderStatesTests: XCTestCase {
             PrinterList(printers: printers, shownId: row.id, onSelect: { _ in }, onEdit: { _ in }, onRemove: { _ in })
         }
         .padding(14)
-        .frame(width: 248, alignment: .leading)
+        .frame(width: 272, alignment: .leading)
     }
 
     func testRenderHistory() throws {
@@ -205,6 +205,14 @@ final class RenderStatesTests: XCTestCase {
         }
     }
 
+    func testRenderPreferences() throws {
+        let h = ModelHarness(self)
+        let link = try XCTUnwrap(h.add(.x2d()).first)
+        link.accept()
+        link.report(Report.running())
+        try write("settings", PreferencesView(model: h.model), to: renderDir())
+    }
+
     func testRenderSetup() throws {
         let dir = try renderDir()
         for (name, flow) in Self.setupStates() {
@@ -245,7 +253,7 @@ final class RenderStatesTests: XCTestCase {
             PrinterDetail(row: row, endedAt: endedAt, startedAt: startedAt, now: Self.now, disconnectReason: reason, onUpdateCode: onUpdateCode)
         }
         .padding(14)
-        .frame(width: 248, alignment: .leading)
+        .frame(width: 272, alignment: .leading)
     }
 
     // MARK: - States
@@ -451,6 +459,7 @@ final class RenderStatesTests: XCTestCase {
         p.filament = "PLA Matte"
         p.filamentRemain = 80
         p.filamentColor = "F5C6A0FF"
+        p.filamentSlot = "A1"
         p.trays = BambuPrint.trays(oneAMS)
         p.amsUnits = BambuPrint.amsUnits(oneAMS)
         return p
