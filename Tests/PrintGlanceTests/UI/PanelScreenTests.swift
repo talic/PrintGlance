@@ -134,10 +134,19 @@ final class PanelScreenTests: XCTestCase {
         XCTAssertEqual(try panel(h).texts, ["Add your printer", "Can't check for updates"])
     }
 
+    /// SwiftUI exposes either the explicit menu label or the symbol's default title.
+    /// Check both names without relaxing control count, order or the labels that follow.
+    private func assertMenuControls(_ screen: Screen, followedBy other: [String],
+                                    file: StaticString = #filePath, line: UInt = #line) {
+        let labels = screen.controls.map(\.label)
+        XCTAssertTrue(labels == ["More options"] + other || labels == ["More"] + other,
+                      "Expected the More menu followed by \(other), got \(labels)", file: file, line: line)
+    }
+
     func testFirstRunOffersAddPrinter() throws {
         let s = try panel(ModelHarness(self))
         XCTAssertEqual(s.texts, ["Add your printer"])
-        XCTAssertEqual(s.controls.map(\.label), ["More", "Add Printer"])
+        assertMenuControls(s, followedBy: ["Add Printer"])
     }
 
     func testConnecting() throws {
@@ -213,7 +222,7 @@ final class PanelScreenTests: XCTestCase {
         link.report(Report.state("IDLE"))
         let s = try panel(h)
         XCTAssertEqual(s.texts, ["X2D", "Idle"])
-        XCTAssertEqual(s.controls.map(\.label), ["More"])
+        assertMenuControls(s, followedBy: [])
     }
 
     // MARK: - History
