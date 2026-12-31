@@ -17,6 +17,7 @@ PREFIX   := $(HOME)/Applications
 BUILD    := .build/release/$(APP_NAME)
 APP      := dist/$(APP_NAME).app
 ZIP      := dist/$(APP_NAME).zip
+override DRAFT := dist/sign-release
 ICNS     := dist/AppIcon.icns
 SIGN_ID  ?= -
 # The feed's tests use the repo venv (paho-mqtt) when it exists; without paho two of them skip.
@@ -36,7 +37,7 @@ test:
 	$(PYTHON) -m unittest discover -s Tests/Feed
 
 release:
-	swift build -c release
+	swift build -c release $(RELEASE_ARCHS)
 
 icon: $(ICNS)
 
@@ -48,14 +49,23 @@ $(ICNS): scripts/render-appicon.swift
 app: release $(ICNS)
 	rm -rf $(APP)
 	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources
-	cp $(BUILD) $(APP)/Contents/MacOS/$(APP_NAME)
+	cp "$(BUILD)" $(APP)/Contents/MacOS/$(APP_NAME)
 	cp Info.plist $(APP)/Contents/Info.plist
 	printf 'APPL????' > $(APP)/Contents/PkgInfo
 	cp $(ICNS) $(APP)/Contents/Resources/AppIcon.icns
 	test -f $(APP)/Contents/Resources/AppIcon.icns
 	codesign --force -s "$(SIGN_ID)" $(SIGN_FLAGS) $(APP)
 
+# Keep local app builds native. Downloads must run on both Intel and Apple silicon.
+define check-release-app
+for arch in arm64 x86_64; do lipo $(1)/Contents/MacOS/$(APP_NAME) -verify_arch $$arch || exit 1; done
+codesign --verify --strict --deep $(1)
+endef
+
+zip: RELEASE_ARCHS := --arch arm64 --arch x86_64
+zip: BUILD = $(shell swift build -c release $(RELEASE_ARCHS) --show-bin-path)/$(APP_NAME)
 zip: app
+	$(call check-release-app,$(APP))
 	rm -f $(ZIP)
 	ditto -c -k --keepParent $(APP) $(ZIP)
 
@@ -93,18 +103,28 @@ install: app
 update-key:
 	swift scripts/release-signature.swift new
 
-# Checks the draft's zip holds the tagged version, signs it, attaches PrintGlance.zip.sig, publishes.
+# Sign only a draft built from this version. Check the exact bytes GitHub serves before publishing.
 sign-release:
 	@test -n "$(TAG)" || { echo "Usage: make sign-release TAG=vX.Y.Z" >&2; exit 1; }
-	rm -rf dist/sign-release
-	mkdir -p dist/sign-release
-	gh release download $(TAG) --pattern PrintGlance.zip --dir dist/sign-release
-	ditto -x -k dist/sign-release/PrintGlance.zip dist/sign-release/unpacked
-	@version=$$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' dist/sign-release/unpacked/PrintGlance.app/Contents/Info.plist); \
-	if [ "v$$version" != "$(TAG)" ]; then echo "The zip is v$$version, not $(TAG)" >&2; exit 1; fi
-	swift scripts/release-signature.swift sign dist/sign-release/PrintGlance.zip "$(UPDATE_KEY)" > dist/sign-release/PrintGlance.zip.sig
-	gh release upload $(TAG) dist/sign-release/PrintGlance.zip.sig --clobber
-	gh release edit $(TAG) --draft=false
+	@test "v$$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Info.plist)" = "$(TAG)" || \
+	  { echo "Tag does not match this checkout's Info.plist." >&2; exit 1; }
+	@test "$$(gh release view "$(TAG)" --json isDraft,tagName --jq 'select(.isDraft) | .tagName')" = "$(TAG)" || \
+	  { echo "Expected a draft release for $(TAG)." >&2; exit 1; }
+	rm -rf $(DRAFT)
+	mkdir -p $(DRAFT)
+	gh release download "$(TAG)" --pattern PrintGlance.zip --dir $(DRAFT)
+	ditto -x -k $(DRAFT)/PrintGlance.zip $(DRAFT)/unpacked
+	@test "$$(find $(DRAFT)/unpacked -mindepth 1 -maxdepth 1 -print)" = "$(DRAFT)/unpacked/PrintGlance.app" && \
+	  test ! -L $(DRAFT)/unpacked/PrintGlance.app && \
+	  cmp Info.plist $(DRAFT)/unpacked/PrintGlance.app/Contents/Info.plist || \
+	  { echo "Expected one PrintGlance app with this checkout's Info.plist." >&2; exit 1; }
+	$(call check-release-app,$(DRAFT)/unpacked/PrintGlance.app)
+	@swift scripts/release-signature.swift sign $(DRAFT)/PrintGlance.zip "$(UPDATE_KEY)" > $(DRAFT)/PrintGlance.zip.sig
+	gh release upload "$(TAG)" $(DRAFT)/PrintGlance.zip.sig --clobber
+	gh release download "$(TAG)" --pattern PrintGlance.zip --pattern PrintGlance.zip.sig --dir $(DRAFT)/uploaded
+	cmp $(DRAFT)/PrintGlance.zip $(DRAFT)/uploaded/PrintGlance.zip
+	cmp $(DRAFT)/PrintGlance.zip.sig $(DRAFT)/uploaded/PrintGlance.zip.sig
+	gh release edit "$(TAG)" --draft=false
 
 clean:
 	rm -rf .build dist

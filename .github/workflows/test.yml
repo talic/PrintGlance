@@ -5,13 +5,56 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      PG_REQUIRE_HARNESS: "1"
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Run tests
         run: swift test
+      - name: Drive the offscreen screens
+        if: github.event_name == 'pull_request'
+        env:
+          PG_VERIFY_EVIDENCE: ${{ runner.temp }}/printglance-verify
+        run: |
+          verify=.cursor/skills/verify-printglance/verify-printglance.sh
+          for feature in watch-a-print why-it-stopped several-printers history add-a-printer; do
+            export PG_VERIFY_RUN_ID="$feature"
+            "$verify" doctor
+            if ! "$verify" drive "$feature"; then
+              "$verify" doctor
+              exit 1
+            fi
+            "$verify" cleanup
+          done
+      - name: Keep the screen checks and printing card
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: printglance-ui
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/printglance-verify/*/doctor.txt
+            ${{ runner.temp }}/printglance-verify/*/drive.log
+            ${{ runner.temp }}/printglance-verify/watch-a-print/render.log
+            ${{ runner.temp }}/printglance-verify/watch-a-print/renders/detail-printing-light.png
+            ${{ runner.temp }}/printglance-verify/watch-a-print/renders/detail-printing-dark.png
+      - name: Check the universal release package
+        if: github.event_name == 'pull_request'
+        run: make zip
       - name: Build the iPhone app and widget
         run: xcodebuild -project iOS/PrintGlance.xcodeproj -target PrintGlance -sdk iphonesimulator -configuration Debug CODE_SIGNING_ALLOWED=NO build
       - name: Run feed tests
