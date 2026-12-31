@@ -22,8 +22,8 @@ Preconditions:
 - No other `swift test` started by this script is running.
 
 - **Two printers, then switch.** Run `.cursor/skills/verify-printglance/verify-printglance.sh drive several-printers`. `PanelScreenTests/testPrintingCardWithTheListAndSwitchingPrinters` exits 0. Before the press, the card starts with Benchy, X2D · Printing. After the press on the P1S row, the card starts with Gears, P1S · Printing, and the focused serial is the P1S serial the test saves.
-- **Row labels.** Run `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test --filter 'CardScreenTests/testPrinterListRowsSayStateAndProgress$'`. The controls are named `X2D, printing, 52 percent, finish 16:25, layer 18 / 29`, `P1S, paused, 52 percent, layer 18 / 29, A1 is out of filament`, and `A1 mini, idle`. Pressing the P1S row selects `p1s`.
-- **One printer.** Run `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test --filter 'PanelScreenTests/testOnePrinterHasNoList$'`. The text is X2D, Idle, and the only control is the More menu. Its accessibility name can be More options or More, depending on macOS.
+- **Row labels.** The same drive runs `CardScreenTests/testPrinterListRowsSayStateAndProgress`. The controls are named `X2D, printing, 52 percent, finish 16:25, layer 18 / 29`, `P1S, paused, 52 percent, layer 18 / 29, A1 is out of filament`, and `A1 mini, idle`. Pressing the P1S row selects `p1s`. The drive also runs `CardScreenTests/testPrinterListSaysCanceledAndOffline` and checks that the canceled print includes its last percent.
+- **One printer.** The same drive runs `PanelScreenTests/testOnePrinterHasNoList`. The text is X2D, Idle, and the only control is the More menu. Its accessibility name can be More options or More, depending on macOS.
 
 ## Gotchas
 

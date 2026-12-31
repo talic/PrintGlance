@@ -5,7 +5,7 @@ This directory is the maintained source for verifying what a person sees in Prin
 ## Baseline preconditions
 
 - Run `.cursor/skills/verify-printglance/verify-printglance.sh doctor` and require exit 0.
-- Doctor passes only when `swift` runs and `DEVELOPER_DIR` is `/Applications/Xcode.app/Contents/Developer`.
+- Doctor requires a working `swift`, a full Xcode developer directory and a free drive lock.
 - Do not open `dist/PrintGlance.app`, and do not run `make app` or `make install`.
 - Leave `PG_VERIFY_EVIDENCE` at `/tmp/printglance-verify-evidence` unless two people need separate proof trees.
 - Never drive while a `swift test` this script started is still running. They share `.build`.

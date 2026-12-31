@@ -24,7 +24,7 @@ Preconditions:
 
 - **Rows and export.** Run `.cursor/skills/verify-printglance/verify-printglance.sh drive history`. `PanelScreenTests/testHistoryRowsSayHowEachPrintEnded` exits 0. The row button labels end with · Printing, · 2h 05m · Failed, and · 2h 05m · Finished. Pressing the first row reveals Filament · PLA, pressing it again hides the details. Pressing Export CSV runs the export action once.
 - **Empty list and Back.** The same drive runs `PanelScreenTests/testEmptyHistory`. The text is History, No prints on this Mac yet. Export CSV is disabled. Pressing Back runs the close action once.
-- **Clear is absent while a job is open.** Run `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test --filter 'PanelScreenTests/testClearHistoryIsOfferedOnlyWhenThereIsSomethingToClear$'`. A list with only a print in progress has no Clear History… control.
+- **Clear is absent while a job is open.** The same drive runs `PanelScreenTests/testClearHistoryIsOfferedOnlyWhenThereIsSomethingToClear`. A list with only a print in progress has no Clear History… control.
 
 ## Gotchas
 
