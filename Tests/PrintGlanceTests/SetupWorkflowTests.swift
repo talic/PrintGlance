@@ -224,14 +224,13 @@ final class SetupWorkflowTests: XCTestCase {
     }
 
     /// Edit knows its printer. A list there would let a pick swap it for another printer and keep the old code.
-    func testOpeningEditNeverSearches() async throws {
+    func testOpeningEditNeverSearches() async {
         let h = ModelHarness(self)
         h.add(x2d)
         h.network.hits = [garage]
         let edit = flow(h, .edit(serial: x2d.serial))
         edit.opened()
         XCTAssertFalse(edit.scanning)
-        try await Task.sleep(for: .milliseconds(100))
         XCTAssertEqual(h.network.scans, 0)
         XCTAssertTrue(edit.found.isEmpty)
 
@@ -276,9 +275,10 @@ final class SetupWorkflowTests: XCTestCase {
         _ = flow(paused, .edit(serial: x2d.serial))
         paused.network.hits = [PrinterDiscovery.Hit(ip: "192.0.2.99", serial: x2d.serial, name: "", model: "")]
         link.drop("closed")
-        let searched = await eventually { paused.network.scans == 1 }
+        // A scheduled retry means discovery has finished deciding whether to adopt the new IP.
+        let searched = await eventually { paused.logText.contains("reconnect \(self.x2d.serial) in") }
         XCTAssertTrue(searched)
-        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(paused.network.scans, 1)
         XCTAssertEqual(link.dials.map(\.host), ["192.0.2.10"], "the window owns the IP while open")
 
         let resumed = ModelHarness(self)

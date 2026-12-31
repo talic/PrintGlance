@@ -483,10 +483,7 @@ final class PrintDocTests: XCTestCase {
     }
 
     func testMigrateSingularSettings() throws {
-        let name = "PrintGlance.migrate.\(UUID().uuidString)"
-        let d = try XCTUnwrap(UserDefaults(suiteName: name))
-        defer { d.removePersistentDomain(forName: name) }
-        d.removePersistentDomain(forName: name)
+        let d = scratchDefaults()
         d.set("192.0.2.10", forKey: "printerIP")
         d.set("01S123", forKey: "printerSerial")
         d.set("code", forKey: "printerAccessCode")
@@ -574,10 +571,7 @@ final class PrintDocTests: XCTestCase {
         XCTAssertFalse(SavedPrinters.empty.isComplete)
         XCTAssertFalse(SavedPrinters(printers: [PrinterSettings.empty], focusId: nil).isComplete)
 
-        let name = "PrintGlance.empty.\(UUID().uuidString)"
-        let d = try XCTUnwrap(UserDefaults(suiteName: name))
-        defer { d.removePersistentDomain(forName: name) }
-        d.removePersistentDomain(forName: name)
+        let d = scratchDefaults()
         d.set("192.0.2.10", forKey: "printerIP")
         d.set("01S123", forKey: "printerSerial")
         d.set("code", forKey: "printerAccessCode")

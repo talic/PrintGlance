@@ -125,8 +125,8 @@ final class NotificationLog: @unchecked Sendable {
             },
             removePending: { [self] ids in cancelled.append(contentsOf: ids) },
             removeDelivered: { [self] ids in removed.append(contentsOf: ids) },
-            requestAuthorization: { [self] in permissionRequests += 1 },
-            isDenied: { [self] in denied },
+            requestAuthorization: { @MainActor [self] in permissionRequests += 1 },
+            isDenied: { @MainActor [self] in denied },
             setCategories: { _ in }
         )
     }
@@ -134,13 +134,14 @@ final class NotificationLog: @unchecked Sendable {
     func titles() -> [String] { posted.map(\.title) }
 }
 
-/// The Wi-Fi as discovery sees it. `@unchecked Sendable` for the same reason as `NotificationLog`.
-final class FakeNetwork: @unchecked Sendable {
+/// The Wi-Fi as discovery sees it. Keep the scan count and its assertions on the same actor.
+@MainActor
+final class FakeNetwork {
     var hits: [PrinterDiscovery.Hit] = []
     var scans = 0
 
     var scan: @Sendable () async -> [PrinterDiscovery.Hit] {
-        { [self] in
+        { @MainActor [self] in
             scans += 1
             return hits
         }
@@ -225,11 +226,16 @@ final class ModelHarness {
 
     /// Adds printers the way the setup window does and returns each one's connection.
     @discardableResult
-    func add(_ list: PrinterSettings...) -> [FakeMQTT] {
+    func add(_ list: PrinterSettings..., file: StaticString = #filePath, line: UInt = #line) -> [FakeMQTT] {
         var next = model.settings
         for p in list { next = next.adding(p) }
         model.saveSettings(next)
-        return list.map { printers.latest($0.serial)! }
+        return list.enumerated().map { index, printer in
+            if let link = printers.latest(printer.serial) { return link }
+            XCTFail("The model did not dial printer \(index + 1).", file: file, line: line)
+            // Keep one result per input so indexing the failed test's links doesn't crash the suite.
+            return FakeMQTT()
+        }
     }
 
     var doc: PrintDoc? {
@@ -259,13 +265,10 @@ extension PrinterSettings {
 }
 
 extension XCTestCase {
-    /// A throwaway preferences domain, removed after the test. Tests never write `UserDefaults.standard`.
+    /// An absolute suite path puts the preferences plist in the test's temporary folder.
+    /// A named suite can leave an empty plist in the user's Preferences folder after teardown.
     func scratchDefaults() -> UserDefaults {
-        let name = "PrintGlanceTests.\(UUID().uuidString)"
-        addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
-        let d = UserDefaults(suiteName: name)!
-        d.removePersistentDomain(forName: name)
-        return d
+        UserDefaults(suiteName: scratchDirectory().appendingPathComponent("defaults").path)!
     }
 
     /// A temporary directory, removed after the test.

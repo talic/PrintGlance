@@ -107,9 +107,10 @@ struct SavedPrinters: Equatable {
         printers.count < Self.maxCount
     }
 
-    static func load(from d: UserDefaults = .standard) -> SavedPrinters {
+    /// Tests use a private service for the 1.1.7 migration so they never read or delete a user's item.
+    static func load(from d: UserDefaults = .standard, keychainService: String = AccessCodeStore.service) -> SavedPrinters {
         if d.object(forKey: printersKey) != nil {
-            return decode(from: d)
+            return decode(from: d).hydratingCodes(from: d, service: keychainService)
         }
         let legacy = PrinterSettings(
             ip: d.string(forKey: legacyIP) ?? "",
@@ -125,7 +126,7 @@ struct SavedPrinters: Equatable {
         if hasLegacy {
             saved.save(to: d)
         }
-        return saved.hydratingCodes(from: d)
+        return saved.hydratingCodes(from: d, service: keychainService)
     }
 
     func save(to d: UserDefaults = .standard) {
@@ -205,19 +206,18 @@ struct SavedPrinters: Equatable {
             )
         }
         return SavedPrinters(printers: printers, focusId: d.string(forKey: focusKey))
-            .hydratingCodes(from: d)
     }
 
     /// 1.1.7 stored the MQTT password in Keychain. Copy it back onto the row
     /// once, then delete the Keychain item so ad-hoc zips stop prompting. The item is named by the serial as
     /// it was saved; the loaded list has serials in `normalizedSerial` form.
-    fileprivate func hydratingCodes(from d: UserDefaults) -> SavedPrinters {
+    private func hydratingCodes(from d: UserDefaults, service: String) -> SavedPrinters {
         var dirty = false
         let printers = self.printers.map { p -> PrinterSettings in
             var p = p
-            if p.accessCode.isEmpty, let code = AccessCodeStore.get(p.serial), !code.isEmpty {
+            if p.accessCode.isEmpty, let code = AccessCodeStore.get(p.serial, service: service), !code.isEmpty {
                 p.accessCode = code
-                AccessCodeStore.delete(p.serial)
+                AccessCodeStore.delete(p.serial, service: service)
                 dirty = true
             }
             p.serial = PrinterSettings.normalizedSerial(p.serial)

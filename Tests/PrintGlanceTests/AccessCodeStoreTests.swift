@@ -14,10 +14,7 @@ final class AccessCodeStoreTests: XCTestCase {
     }
 
     func testSaveWritesAccessCodeOnPrinterRow() throws {
-        let name = "PrintGlance.prefs.\(UUID().uuidString)"
-        let d = try XCTUnwrap(UserDefaults(suiteName: name))
-        defer { d.removePersistentDomain(forName: name) }
-        d.removePersistentDomain(forName: name)
+        let d = scratchDefaults()
         let saved = SavedPrinters(
             printers: [PrinterSettings(ip: "192.0.2.10", serial: "01S123", accessCode: "code", name: "X2D")],
             focusId: nil
@@ -29,22 +26,20 @@ final class AccessCodeStoreTests: XCTestCase {
     }
 
     func testEmptyRowTakesAccessCodeFromKeychainOnce() throws {
+        let service = "local.PrintGlance.test.\(UUID().uuidString)"
         let serial = "test-\(UUID().uuidString)"
-        AccessCodeStore.set(serial, "from-kc")
-        defer { AccessCodeStore.delete(serial) }
-        let name = "PrintGlance.prefs.\(UUID().uuidString)"
-        let d = try XCTUnwrap(UserDefaults(suiteName: name))
-        defer { d.removePersistentDomain(forName: name) }
-        d.removePersistentDomain(forName: name)
+        AccessCodeStore.set(serial, "from-kc", service: service)
+        defer { AccessCodeStore.delete(serial, service: service) }
+        let d = scratchDefaults()
         SavedPrinters(
             printers: [PrinterSettings(ip: "192.0.2.10", serial: serial, accessCode: "", name: "X2D")],
             focusId: nil
         ).save(to: d)
-        let loaded = SavedPrinters.load(from: d)
+        let loaded = SavedPrinters.load(from: d, keychainService: service)
         XCTAssertEqual(loaded.printers.first?.accessCode, "from-kc")
         let raw = try XCTUnwrap(d.array(forKey: SavedPrinters.printersKey) as? [[String: String]])
         XCTAssertEqual(raw.first?["accessCode"], "from-kc")
-        XCTAssertNil(AccessCodeStore.get(serial))
+        XCTAssertNil(AccessCodeStore.get(serial, service: service))
     }
 
     func testChangingIPTouchesOnlyThatRow() {
@@ -71,9 +66,7 @@ final class AccessCodeStoreTests: XCTestCase {
     /// saved that way by an older build, is dialed upper case.
     func testSerialsAreSavedUpperCase() throws {
         XCTAssertEqual(PrinterSettings(ip: " 192.0.2.10 ", serial: " 20p9aj5b0700123\n", accessCode: "a", name: "").trimmed.serial, "20P9AJ5B0700123")
-        let name = "PrintGlance.prefs.\(UUID().uuidString)"
-        let d = try XCTUnwrap(UserDefaults(suiteName: name))
-        defer { d.removePersistentDomain(forName: name) }
+        let d = scratchDefaults()
         d.set([["ip": "192.0.2.10", "serial": "20p9aj5b0700123", "name": "", "accessCode": "a"]], forKey: SavedPrinters.printersKey)
         d.set("20p9aj5b0700123", forKey: SavedPrinters.focusKey)
         let loaded = SavedPrinters.load(from: d)

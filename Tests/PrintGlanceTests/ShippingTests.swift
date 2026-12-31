@@ -85,6 +85,42 @@ final class ShippingTests: XCTestCase {
     func testPrinterLimit() throws {
         try readme(contains: "PrintGlance watches up to four printers.")
         XCTAssertEqual(SavedPrinters.maxCount, 4)
+        try readme(contains: "It watches up to four printers, like the Mac app")
+        XCTAssertTrue(GlanceCopy.phoneTooMany().message.hasPrefix("PrintGlance watches up to four printers."))
+    }
+
+    func testSupportedModelsAreOnesTheSearchNames() throws {
+        try readme(contains: "such as the A1, P1, P2S, X1, H2, and X2D.")
+        // One model code from each family named in the README.
+        XCTAssertEqual(["N2S", "C12", "N7", "BL-P002", "O1D", "N6"].map(PrinterDiscovery.modelName),
+                       ["A1", "P1S", "P2S", "X1", "H2D", "X2D"])
+    }
+
+    @MainActor
+    func testWidgetRequestsRefreshDuringAPrintAndWhenIdle() throws {
+        try readme(contains: "every 15 minutes during a print, including pauses, and once an hour otherwise")
+        let now = Rows.now
+        func request(_ row: Printer) -> Date {
+            GlanceContent.phoneNextFetch([PhoneStatus(printer: row, at: now)], now: now)
+        }
+        XCTAssertEqual(request(Rows.printing()), now + 15 * 60)
+        XCTAssertEqual(request(Rows.paused()), now + 15 * 60)
+        XCTAssertEqual(request(Rows.idle()), now + 3600)
+        var ending = Rows.printing()
+        ending.remainingS = 60
+        XCTAssertEqual(request(ending), now + 120)
+    }
+
+    func testAnotherSerialAtTheAddressSaysSo() throws {
+        try readme(contains: "If PrintGlance says the printer at this IP address has another serial")
+        let detail = GlanceCopy.feedDownDetail(reason: "\(MQTT311Client.wrongSerialReason) OTHERPRINTER")
+        XCTAssertTrue(detail.hasPrefix("The printer at this IP address has serial OTHERPRINTER."))
+    }
+
+    @MainActor
+    func testOpenAtLoginStartsOn() throws {
+        try readme(contains: "offers **Open at login**, which starts turned on")
+        XCTAssertTrue(SetupFlow(mode: .add, saved: .empty).openAtLogin)
     }
 
     func testHistoryLength() throws {

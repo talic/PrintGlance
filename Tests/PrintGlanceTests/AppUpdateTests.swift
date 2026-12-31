@@ -77,9 +77,7 @@ final class AppUpdateTests: XCTestCase {
 
     @MainActor
     func testDownloadOpensTheZipElseTheReleasePage() throws {
-        let name = "PrintGlance.update.\(UUID().uuidString)"
-        let d = try XCTUnwrap(UserDefaults(suiteName: name))
-        defer { d.removePersistentDomain(forName: name) }
+        let d = scratchDefaults()
         let checker = AppUpdateChecker(defaults: d, localVersion: "1.0.0", session: URLSession(configuration: .ephemeral))
         XCTAssertEqual(checker.downloadURL, AppUpdate.latestReleaseURL)
         let zip = "https://github.com/talic/PrintGlance/releases/download/v1.2.0/PrintGlance.zip"
