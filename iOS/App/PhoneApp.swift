@@ -16,10 +16,11 @@ struct PhoneScreen: View {
     @State private var confirmingRemove = false
     @State private var revealCode = false
     @State private var pendingRemoval: String?
+    @State private var path: [String] = []
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             Form {
                 if model.store == nil {
                     Section {
@@ -41,9 +42,9 @@ struct PhoneScreen: View {
                 } else {
                     Section {
                         ForEach(model.printers, id: \.serial) { printer in
-                            Button { model.edit(printer) } label: { card(printer) }
+                            NavigationLink(value: printer.serial) { card(printer) }
                                 .tint(.primary)
-                                .accessibilityHint("Change or remove this printer.")
+                                .accessibilityHint("View print details, filament and printer settings.")
                                 .swipeActions(allowsFullSwipe: false) {
                                     Button("Remove", role: .destructive) { pendingRemoval = printer.serial }
                                 }
@@ -51,11 +52,13 @@ struct PhoneScreen: View {
                     } header: {
                         Text("Your printers")
                     } footer: {
-                        Text("Tap a printer to change or remove it.")
+                        Text("Tap a printer for details. Pull down to refresh.")
                     }
                 }
-                Section("Widget") {
-                    Text("Touch and hold the Home Screen or Lock Screen, tap Edit, then Add Widget, and choose PrintGlance. It shows the printer that needs you. The medium size shows two. It updates about every 15 minutes while this iPhone is on the printers' Wi-Fi.")
+                Section {
+                    DisclosureGroup("Add a widget") {
+                        Text("Touch and hold the Home Screen or Lock Screen, tap Edit, then Add Widget, and choose PrintGlance. It shows the printer that needs you. The medium size shows two. It updates about every 15 minutes while this iPhone is on the printers' Wi-Fi.")
+                    }
                 }
             }
             .confirmationDialog("Remove this printer?", isPresented: Binding(
@@ -67,6 +70,14 @@ struct PhoneScreen: View {
                 Text(GlanceCopy.phoneRemove(name: model.editName(serial)).message)
             }
             .navigationTitle("PrintGlance")
+            .navigationDestination(for: String.self) { serial in
+                if let printer = model.printers.first(where: { $0.serial == serial }) {
+                    details(printer)
+                }
+            }
+            .onChange(of: model.printers.map(\.serial)) { _, ids in
+                path.removeAll { !ids.contains($0) }
+            }
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Button { model.add() } label: { Label("Add Printer", systemImage: "plus") }
@@ -108,6 +119,51 @@ struct PhoneScreen: View {
         }
         .padding(.vertical, 4)
         .contentShape(Rectangle())
+    }
+
+    private func details(_ printer: PrinterSettings) -> some View {
+        List {
+            Section { card(printer) }
+            if let status = model.status(printer) {
+                let row = status.printer
+                let issues = GlanceContent.showsErrors(row) ? GlanceContent.codeLines(row) : []
+                if !issues.isEmpty {
+                    Section("Reported errors") {
+                        ForEach(issues, id: \.code) { issue in
+                            VStack(alignment: .leading, spacing: 5) {
+                                if let reason = issue.reason { Text(reason).fontWeight(.medium) }
+                                Text("Error \(issue.code)").font(.footnote.monospacedDigit()).textSelection(.enabled)
+                            }
+                        }
+                    }
+                }
+                Section("Last reading") {
+                    if let job = row.job, !job.isEmpty { Text(job).textSelection(.enabled) }
+                    Text(status.at.formatted(date: .abbreviated, time: .standard)).foregroundStyle(.secondary)
+                    if let temperatures = GlanceContent.heatLine(row) { Text(temperatures) }
+                    if let spool = GlanceContent.activeSpool(row), row.printState.isTimed { Text(spool) }
+                    if let forecast = GlanceContent.visibleForecast(row) { Text(GlanceContent.runoutLine(forecast)) }
+                }
+                let groups = GlanceContent.amsGroups(row)
+                ForEach(groups.indices, id: \.self) { index in
+                    let group = groups[index]
+                    Section {
+                        DisclosureGroup(GlanceContent.inventoryTitle(group)) {
+                            ForEach(group.trays) { tray in
+                                Text(GlanceContent.slotDescription(tray, row: row))
+                                    .monospacedDigit()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .refreshable { await model.refresh() }
+        .navigationTitle(printer.displayName)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) { Button("Edit") { model.edit(printer) } }
+        }
     }
 
     /// The printer (picked from the search or typed), then its access code, then a name, like the Mac.

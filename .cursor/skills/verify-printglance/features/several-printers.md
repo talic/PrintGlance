@@ -11,7 +11,7 @@ Several printers lists each saved printer under the card. The card opens on the 
 ## How to get to it (user POV)
 
 - Save two printers from Add Printer. Click the printer icon. The card is the printer finishing soonest, and both printers are rows under it.
-- Click the other printer's row. The card shows that printer.
+- Click the other printer's row or use Command with its number (1 to 4). The card shows that printer. A triangle on the menu bar warns of a problem on another printer.
 - With one printer, the card has no list.
 
 ## Driving it with Screen

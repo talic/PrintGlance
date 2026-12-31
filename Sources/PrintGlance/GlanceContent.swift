@@ -335,6 +335,19 @@ struct GlanceContent: Equatable, Sendable {
         return tray.remain.map { "\($0)%" }
     }
 
+    static func slotInUse(_ tray: AMSTray, row: Printer) -> Bool {
+        let slot = tray.label ?? tray.id
+        return row.printState.isTimed && row.filamentSlot == slot && runoutSlot(row) != slot
+    }
+
+    static func slotDescription(_ tray: AMSTray, row: Printer) -> String {
+        let value = spoolValue(tray, row: row)
+        let material = tray.name ?? (isEmptySlot(tray) && value == nil ? "Empty" : nil)
+        let flag = value != "Runout" && spoolIsLow(tray) ? "Low" : nil
+        return [tray.label ?? tray.id, material, slotInUse(tray, row: row) ? "In use" : nil, flag, value]
+            .compactMap { $0 }.joined(separator: " · ")
+    }
+
     static func spoolIsLow(_ tray: AMSTray) -> Bool {
         guard let remain = tray.remain else { return false }
         return remain < FilamentAlert.thresholdPercent
@@ -629,6 +642,59 @@ struct GlanceContent: Equatable, Sendable {
     /// never makes a tray without a filament, percent, or color.
     static func isEmptySlot(_ tray: AMSTray) -> Bool {
         tray.name == nil && tray.remain == nil && tray.color == nil
+    }
+
+    struct HistoryDay: Identifiable {
+        let id: Date
+        let title: String
+        let rows: [JobLogRow]
+    }
+
+    static func historyPrinters(_ rows: [JobLogRow]) -> [JobLogRow] {
+        var seen = Set<String>()
+        return rows.filter { seen.insert($0.serial).inserted }
+    }
+
+    static func historyDays(_ rows: [JobLogRow], printer: String?, outcome: String?, now: Date,
+                            calendar: Calendar = .current) -> [HistoryDay] {
+        let filtered = rows.filter {
+            (printer == nil || printer == $0.serial) && (outcome == nil || historyOutcome($0) == outcome)
+        }
+        let groups = Dictionary(grouping: filtered) { calendar.startOfDay(for: $0.startAt) }
+        return groups.keys.sorted(by: >).map { day in
+            let title: String
+            if calendar.isDate(day, inSameDayAs: now) { title = "Today" }
+            else if calendar.date(byAdding: .day, value: -1, to: calendar.startOfDay(for: now)) == day {
+                title = "Yesterday"
+            } else {
+                var style = Date.FormatStyle(date: .abbreviated, time: .omitted)
+                style.calendar = calendar
+                style.timeZone = calendar.timeZone
+                title = day.formatted(style)
+            }
+            return HistoryDay(id: day, title: title, rows: groups[day] ?? [])
+        }
+    }
+
+    static func historySummary(_ row: JobLogRow, showPrinter: Bool) -> String {
+        let time = dayTime(row.startAt, now: row.startAt)
+        return [
+            showPrinter && historyTitle(row) != row.name ? row.name : nil,
+            row.seenStartAt == nil ? "First seen \(time)" : time,
+            row.duration.map { formatRemain(Int($0)) }
+        ].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    static func historyDetails(_ row: JobLogRow) -> [String] {
+        var result = [(row.seenStartAt == nil ? "First seen " : "Started ") +
+            row.startAt.formatted(date: .abbreviated, time: .shortened)]
+        if let end = row.endedAt { result.append("Ended " + end.formatted(date: .abbreviated, time: .shortened)) }
+        if let material = row.filament, !material.isEmpty { result.append("Filament · \(material)") }
+        for (index, code) in (row.pauses ?? []).enumerated() {
+            result.append("Pause \(index + 1) · " + (code.isEmpty ? "No error reported." : errorLine(code: code)))
+        }
+        if historyFailed(row), let code = row.failCode, !code.isEmpty { result.append("Error \(code)") }
+        return result
     }
 
     /// A History row's title: the job, else the printer's name.

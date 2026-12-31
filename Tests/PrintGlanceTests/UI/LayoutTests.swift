@@ -84,8 +84,8 @@ final class LayoutTests: XCTestCase {
                       startAt: Rows.now - Double(i) * 3600, endedAt: Rows.now - Double(i) * 3600 + 1800, outcome: JobLog.outcomeOK)
         }
         let size = try Screen(HistoryView(rows: rows, now: Rows.now, onExport: {}, onClose: {})).size
-        XCTAssertEqual(size.width, 248)
-        XCTAssertLessThanOrEqual(size.height, 360 + 110, "a 360 pt scroll area plus the title row, Clear History, and padding")
+        XCTAssertEqual(size.width, 428)
+        XCTAssertLessThanOrEqual(size.height, 340 + 140, "the scroll area and filters should fit a small display")
     }
 
     func testSetupWindowWrapsLongMessages() throws {

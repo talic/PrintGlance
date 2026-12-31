@@ -210,7 +210,10 @@ final class RenderStatesTests: XCTestCase {
         let link = try XCTUnwrap(h.add(.x2d()).first)
         link.accept()
         link.report(Report.running())
-        try write("settings", PreferencesView(model: h.model), to: renderDir())
+        let dir = try renderDir()
+        try write("settings", PreferencesView(model: h.model), to: dir)
+        try write("settings-printers", PreferencesView(model: h.model, page: .printers), to: dir)
+        try write("settings-notifications", PreferencesView(model: h.model, page: .notifications), to: dir)
     }
 
     func testRenderSetup() throws {
