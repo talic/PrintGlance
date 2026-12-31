@@ -69,10 +69,12 @@ zip: app
 # status and print Apple's log. Stapling can fail for a short while after acceptance, so it retries.
 # Then zip again so the download carries the ticket, and prove Gatekeeper accepts a fresh copy
 # from that zip as notarized.
+# The zips leave out extended attributes: ditto would store this Mac's as ._ files, which break the
+# app's signature for anyone who extracts the download with plain unzip.
 define notarize-app
 codesign --force --options runtime --timestamp -s "$(DEVELOPER_ID)" $(1)
 rm -f $(2)/$(APP_NAME).zip
-ditto -c -k --keepParent $(1) $(2)/$(APP_NAME).zip
+ditto -c -k --norsrc --noextattr --keepParent $(1) $(2)/$(APP_NAME).zip
 xcrun notarytool submit $(2)/$(APP_NAME).zip --wait --timeout 1h --output-format json --keychain-profile "$(NOTARY_PROFILE)" > $(2)/notary.json
 @status=$$(plutil -extract status raw -o - $(2)/notary.json); \
 if [ "$$status" != Accepted ]; then \
@@ -82,11 +84,12 @@ if [ "$$status" != Accepted ]; then \
 fi
 @for i in 1 2 3 4 5; do xcrun stapler staple $(1) && exit 0; sleep 20; done; exit 1
 rm -f $(2)/$(APP_NAME).zip
-ditto -c -k --keepParent $(1) $(2)/$(APP_NAME).zip
+ditto -c -k --norsrc --noextattr --keepParent $(1) $(2)/$(APP_NAME).zip
 rm -rf $(2)/check
 ditto -x -k $(2)/$(APP_NAME).zip $(2)/check
 xcrun stapler validate $(2)/check/$(APP_NAME).app
 spctl -a -vv $(2)/check/$(APP_NAME).app 2>&1 | tee $(2)/spctl.txt
+grep -q ": accepted" $(2)/spctl.txt
 grep -q "source=Notarized Developer ID" $(2)/spctl.txt
 endef
 
