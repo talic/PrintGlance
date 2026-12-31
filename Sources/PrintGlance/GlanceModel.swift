@@ -51,6 +51,10 @@ final class GlanceModel: ObservableObject {
             notify.prefs = notifyPrefs
             notifyPrefs.save(defaults)
             withdrawTurnedOff(was: oldValue)
+            let moved = oldValue.comingOffLead != notifyPrefs.comingOffLead || oldValue.quietWindow != notifyPrefs.quietWindow
+            if oldValue.comingOff, notifyPrefs.comingOff, moved, case let .doc(doc) = content.result {
+                updateReminders(doc.printers, now: Date())
+            }
         }
     }
     @Published var menuMode: MenuBarMode {
@@ -828,17 +832,15 @@ final class GlanceModel: ObservableObject {
                     doc.printers[i].codeRejected = true
                 }
             }
-            // First, so everything after it sees when the printer should really report Finished.
             let lateBefore = overrun.late
+            let runoutBefore = runout
             for i in doc.printers.indices {
+                // Unloading adds to the finish time, not the time spent feeding filament.
+                doc.printers[i].runout = runout.observe(doc.printers[i], now: now)
                 overrun.observe(&doc.printers[i], now: now)
             }
             if overrun.late != lateBefore {
                 overrun.save(defaults)
-            }
-            let runoutBefore = runout
-            for i in doc.printers.indices {
-                doc.printers[i].runout = runout.observe(doc.printers[i], now: now)
             }
             let rowsBefore = jobLog.rows
             jobLog.observe(printers: doc.printers, now: now)
@@ -847,23 +849,17 @@ final class GlanceModel: ObservableObject {
                 historyRows = jobLog.recent(JobLog.cap)
             }
             writePrinterFile(doc, snaps, now: now)
-            let comingOffBefore = comingOff
-            for row in doc.printers {
-                if let action = comingOff.consider(printer: row, prefs: notifyPrefs, now: now) {
-                    deliverComingOff(action, serial: row.id)
-                }
-            }
-            if comingOff != comingOffBefore {
-                comingOff.save(defaults)
-            }
+            updateReminders(doc.printers, now: now)
             apply(GlanceContent(result: .doc(doc)), now: now)
             syncOccupancyClock()
             let filamentBefore = filament
-            for row in doc.printers where notifyPrefs.lowFilament {
+            for row in doc.printers {
+                if [.finished, .failed, .idle].contains(row.printState) { filament.forget(row.id) }
+                guard notifyPrefs.lowFilament else { continue }
                 if let notice = filament.consider(row) {
                     post(id: notice.identifier, title: notice.title, subtitle: notice.subtitle, body: notice.body, serial: row.id)
                 }
-                if let r = row.runout, runout.shouldNotify(serial: row.id, runout: r) {
+                if row.printState == .printing, let r = row.runout, runout.shouldNotify(serial: row.id, runout: r) {
                     post(
                         id: "runout.\(row.id).\(row.jobId ?? "").\(r.tray ?? "")",
                         title: "\(row.name) may run out of filament",
@@ -1011,7 +1007,10 @@ final class GlanceModel: ObservableObject {
                 log("skipped lost connection alert \(alert.serial): this Mac's network")
                 continue
             }
-            let duration = alert.kind == .finish ? historyRows.first(where: { $0.serial == alert.serial })?.duration : nil
+            // A previous job's duration must never stand in for an unobserved finish.
+            let duration = alert.kind == .finish ? historyRows.first {
+                $0.serial == alert.serial && $0.endedAt == now && $0.outcome == JobLog.outcomeOK
+            }?.duration : nil
             post(
                 id: alert.identifier,
                 title: alert.title,
@@ -1029,9 +1028,20 @@ final class GlanceModel: ObservableObject {
         return UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
     }
 
+    private func updateReminders(_ rows: [Printer], now: Date) {
+        let before = comingOff
+        for row in rows {
+            if let action = comingOff.consider(printer: row, prefs: notifyPrefs, now: now) {
+                deliverComingOff(action, serial: row.id)
+            }
+        }
+        if comingOff != before { comingOff.save(defaults) }
+    }
+
     private func deliverComingOff(_ action: ComingOffAction, serial: String) {
         if !action.cancelIds.isEmpty {
             notifier.removePending(action.cancelIds)
+            notifier.removeDelivered(action.cancelIds)
         }
         guard action.immediate || action.interval != nil else { return }
         let trigger: UNNotificationTrigger?

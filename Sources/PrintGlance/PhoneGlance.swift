@@ -724,7 +724,8 @@ extension GlanceContent {
             if threshold > now { dates.insert(threshold) }
             if status.printer.printState.isActive, let remaining = status.printer.remainingS, remaining > 0 {
                 let end = status.at + TimeInterval(remaining)
-                if end > now, end > now + TimeInterval(minutes * 60) { dates.insert(end) }
+                // A refresh need not land on the original report's minute boundary.
+                if end > now { dates.insert(end) }
             }
         }
         return dates.sorted()

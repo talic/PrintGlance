@@ -38,10 +38,20 @@ enum BambuPrint {
 
     static func merge(_ dst: inout [String: Any], incoming: [String: Any]) {
         guard !incoming.isEmpty else { return }
-        if jobChanged(dst, incoming) {
-            dst.removeValue(forKey: "layer_num")
-            dst.removeValue(forKey: "total_layer_num")
+        // Task, state, progress and time can arrive in separate deltas. A local reprint
+        // may even have the same (or no) task ID. Never borrow the previous job's clock.
+        let previous = PrintState(BambuJSON.stringValue(dst["gcode_state"]) ?? "")
+        let next = PrintState(BambuJSON.stringValue(incoming["gcode_state"]) ?? "")
+        let restart = [.finished, .failed, .idle].contains(previous) && next.isTimed
+        let changed = jobChanged(dst, incoming)
+        if changed || restart {
+            for key in ["layer_num", "total_layer_num", "mc_percent", "mc_remaining_time", "stg_cur", "print_error"] {
+                dst.removeValue(forKey: key)
+            }
+        }
+        if changed {
             dst.removeValue(forKey: "gcode_file")
+            dst.removeValue(forKey: "subtask_name")
         }
         mergeObjects(&dst, incoming)
     }
@@ -430,8 +440,12 @@ enum BambuPrint {
         var percent = BambuJSON.intValue(printObj["mc_percent"])
         if let p = percent { percent = min(100, max(0, p)) }
         var remainingS: Int?
-        if let minutes = BambuJSON.intValue(printObj["mc_remaining_time"]) {
-            remainingS = min(max(minutes, 0), 43_200) * 60
+        // JSON booleans also bridge to Int. Neither they nor a negative sentinel
+        // are a countdown. Keep a genuine zero for the learned unloading time.
+        if let rawMinutes = printObj["mc_remaining_time"],
+           CFGetTypeID(rawMinutes as CFTypeRef) != CFBooleanGetTypeID(),
+           let minutes = BambuJSON.intValue(rawMinutes), minutes >= 0 {
+            remainingS = min(minutes, 43_200) * 60
         }
         var layer: Int?
         var layerTotal: Int?

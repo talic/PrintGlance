@@ -151,6 +151,9 @@ struct PrintNotify {
     var prefs: PrintNotifyPrefs
     var askedPermission = false
     var lastBySerial: [String: PrintState] = [:]
+    /// Keep the watched job through a dropped connection. A different job on
+    /// reconnect cannot tell us how the one we watched ended.
+    private var watched: [String: (state: PrintState, job: String?)] = [:]
 
     init(prefs: PrintNotifyPrefs) {
         self.prefs = prefs
@@ -189,11 +192,20 @@ struct PrintNotify {
         if next.isActive { askedPermission = true }
 
         let prev = lastBySerial[id]
-        let wasPrinting = prev?.isActive == true
+        let job = watched[id]
+        let sameJob: Bool
+        if let watchedID = job?.job, let reportedID = row.jobId {
+            sameJob = watchedID == reportedID
+        } else {
+            sameJob = prev != .offline
+        }
+        let wasPrinting = sameJob && job?.state.isActive == true
+        let wasTimed = sameJob && job?.state.isTimed == true
+        if next != .offline { watched[id] = (next, row.jobId) }
         var alert: PrintNotifyAlert?
-        if next == .finished, wasPrinting, prefs.finish {
+        if next == .finished, wasTimed, prefs.finish {
             alert = Self.alert(.finish, row)
-        } else if next == .failed, wasPrinting, prefs.fail, !GlanceContent.isCanceled(row) {
+        } else if next == .failed, wasTimed, prefs.fail, !GlanceContent.isCanceled(row) {
             // Bambu reports a cancel as FAILED. Whoever canceled the print needs no alert about it.
             alert = Self.alert(.fail, row)
         } else if next == .paused, wasPrinting, prefs.pause {
@@ -202,7 +214,10 @@ struct PrintNotify {
             alert = Self.alert(.offline, row)
         }
 
-        let clears = prev == next ? [] : Self.clears(id, next: next)
+        var clears = prev == next ? [] : Self.clears(id, next: next)
+        if job?.state == .paused && [.finished, .failed, .idle].contains(next) {
+            clears.append(PrintNotifyAlert.identifier(.pause, serial: id))
+        }
         // A new print makes a finish held for the morning old news, like the delivered one.
         let finished = PrintNotifyAlert.identifier(.finish, serial: id)
         let unsent = clears.contains(finished) ? [finished] : []
@@ -218,6 +233,7 @@ struct PrintNotify {
     /// A printer that was removed or now has a new connection: its next row starts over, not an edge.
     mutating func forget(_ serial: String) {
         lastBySerial[serial] = nil
+        watched[serial] = nil
     }
 
     /// What a new state makes untrue. A new or resumed print ends the last finish, pause, or failure,

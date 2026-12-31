@@ -66,9 +66,12 @@ struct Overrun: Codable, Equatable {
         let jobId = row.jobId ?? ""
         switch state {
         case .printing:
-            if let s = row.remainingS, s > 0 {
+            if promises[row.id]?.jobId != jobId || row.remainingS == nil {
+                promises[row.id] = nil
+            }
+            if let s = row.positiveTimeLeft {
                 let last = promises[row.id]
-                if last?.jobId != jobId || last?.remainingS != s || last?.paused == true {
+                if last?.remainingS != s || last?.paused == true {
                     promises[row.id] = Promise(jobId: jobId, remainingS: s, at: now)
                 }
             }
@@ -87,8 +90,10 @@ struct Overrun: Codable, Equatable {
             promises[row.id] = nil
             return
         case .starting, .offline:
-            break
+            // Reaching Finished after a gap measures the outage as well as unloading.
+            promises[row.id] = nil
         default:
+            promises[row.id] = nil
             return
         }
 

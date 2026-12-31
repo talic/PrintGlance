@@ -161,6 +161,9 @@ struct JobLog {
                 rows[i].outcome = Self.outcomeOK
             }
             openOrUpdate(printer, jobId: jobId, now: now)
+        case .offline:
+            // If the next report is already terminal, we missed the actual end.
+            hadTimed[printer.id] = false
         case .finished:
             close(
                 serial: printer.id,
@@ -219,7 +222,7 @@ struct JobLog {
                 startAt: now,
                 endedAt: nil,
                 outcome: nil,
-                sawStart: printer.printState == .starting || (printer.percent ?? 0) <= 1
+                sawStart: printer.printState == .starting || printer.percent.map { $0 <= 1 } == true
             ),
             at: 0
         )
