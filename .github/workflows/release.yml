@@ -47,6 +47,9 @@ jobs:
             echo "::error::A release or draft already exists for $GITHUB_REF_NAME."
             exit 1
           fi
+          # The owner checks this record in the successful run log before signing the draft.
+          digest=$(shasum -a 256 dist/PrintGlance.zip)
+          printf 'PRINTGLANCE_ZIP_V1 %s %s %s %s\n' "$GITHUB_REF_NAME" "$GITHUB_SHA" "$GITHUB_RUN_ID" "${digest%% *}"
           gh release create "$GITHUB_REF_NAME" dist/PrintGlance.zip --draft --verify-tag \
             --title "PrintGlance ${GITHUB_REF_NAME#v}" --notes ""
       - name: Say what's next

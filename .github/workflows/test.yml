@@ -24,6 +24,8 @@ jobs:
           persist-credentials: false
       - name: Run tests
         run: swift test
+      - name: Check the release verification script offline
+        run: /bin/bash Tests/Release/verify-draft.sh
       - name: Drive the offscreen screens
         if: github.event_name == 'pull_request'
         env:

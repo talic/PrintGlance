@@ -143,6 +143,10 @@ sign-release:
 	rm -rf $(DRAFT)
 	mkdir -p $(DRAFT)
 	gh release download "$(TAG)" --pattern PrintGlance.zip --dir $(DRAFT)
+	/bin/bash scripts/verify-draft.sh "$(TAG)" $(DRAFT)/PrintGlance.zip
+	# Retain the verified CI input across retries in case replacing the draft assets is interrupted.
+	mkdir -p "dist/release-input/$(TAG)"
+	cp $(DRAFT)/PrintGlance.zip "dist/release-input/$(TAG)/PrintGlance.zip"
 	ditto -x -k $(DRAFT)/PrintGlance.zip $(DRAFT)/unpacked
 	@test "$$(find $(DRAFT)/unpacked -mindepth 1 -maxdepth 1 -print)" = "$(DRAFT)/unpacked/PrintGlance.app" && \
 	  test ! -L $(DRAFT)/unpacked/PrintGlance.app && \
