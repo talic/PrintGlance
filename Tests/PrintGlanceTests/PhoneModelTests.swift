@@ -309,7 +309,7 @@ final class PhoneModelTests: XCTestCase {
         let model = model(saved: [voyager])
         await model.refresh()
         XCTAssertEqual(model.lines(voyager, now: clock).detail, "1h 24m left")
-        XCTAssertEqual(model.lines(voyager, now: clock + 30 * 60).detail, "54m left", "the screen passes the minute it draws")
+        XCTAssertEqual(model.lines(voyager, now: clock + 30 * 60).footer, "Last seen 30m ago")
         XCTAssertEqual(model.lines(enterprise, now: clock).state, "Can't reach printer", "never reached")
     }
 }

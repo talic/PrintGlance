@@ -14,6 +14,8 @@ struct PrintGlancePhone: App {
 struct PhoneScreen: View {
     @StateObject private var model = PhoneModel(store: .shared, reloadWidget: { WidgetCenter.shared.reloadAllTimelines() })
     @State private var confirmingRemove = false
+    @State private var revealCode = false
+    @State private var pendingRemoval: String?
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
@@ -42,8 +44,8 @@ struct PhoneScreen: View {
                             Button { model.edit(printer) } label: { card(printer) }
                                 .tint(.primary)
                                 .accessibilityHint("Change or remove this printer.")
-                                .swipeActions {
-                                    Button("Remove", role: .destructive) { model.remove(printer.serial) }
+                                .swipeActions(allowsFullSwipe: false) {
+                                    Button("Remove", role: .destructive) { pendingRemoval = printer.serial }
                                 }
                         }
                     } header: {
@@ -55,6 +57,14 @@ struct PhoneScreen: View {
                 Section("Widget") {
                     Text("Touch and hold the Home Screen or Lock Screen, tap Edit, then Add Widget, and choose PrintGlance. It shows the printer that needs you. The medium size shows two. It updates about every 15 minutes while this iPhone is on the printers' Wi-Fi.")
                 }
+            }
+            .confirmationDialog("Remove this printer?", isPresented: Binding(
+                get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }
+            ), presenting: pendingRemoval) { serial in
+                Button("Remove Printer", role: .destructive) { model.remove(serial) }
+                Button("Cancel", role: .cancel) {}
+            } message: { serial in
+                Text(GlanceCopy.phoneRemove(name: model.editName(serial)).message)
             }
             .navigationTitle("PrintGlance")
             .toolbar {
@@ -70,7 +80,7 @@ struct PhoneScreen: View {
                 Text(model.alert?.message ?? "")
             }
         }
-        .sheet(item: $model.sheet, onDismiss: { model.sheetClosed() }) { sheet in
+        .sheet(item: $model.sheet, onDismiss: { revealCode = false; model.sheetClosed() }) { sheet in
             switch sheet {
             case .add: addSheet
             case let .edit(serial): editSheet(serial)
@@ -127,7 +137,12 @@ struct PhoneScreen: View {
                     Section {
                         field("IP address", $model.form.ip)
                             .keyboardType(.numbersAndPunctuation)
-                        field("Serial number", $model.form.serial)
+                        field("Serial number", Binding(get: { model.form.serial }, set: { value in
+                            if !model.form.serial.isEmpty, PrinterSettings.normalizedSerial(value) != PrinterSettings.normalizedSerial(model.form.serial) {
+                                model.form.accessCode = ""
+                            }
+                            model.form.serial = value
+                        }))
                             .textInputAutocapitalization(.characters)
                     } header: {
                         Text("Printer")
@@ -232,13 +247,24 @@ struct PhoneScreen: View {
     private func codeSection(_ code: Binding<String>) -> some View {
         Section {
             LabeledContent("Access code") {
-                TextField("Access code", text: code)
+                Group {
+                    if revealCode { TextField("Access code", text: code) }
+                    else { SecureField("Access code", text: code) }
+                }
                     .multilineTextAlignment(.trailing)
                     .font(.body.monospaced())
                     .keyboardType(.asciiCapable)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+                Button {
+                    revealCode.toggle()
+                } label: {
+                    Image(systemName: revealCode ? "eye.slash" : "eye").frame(width: 44, height: 44)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(revealCode ? "Hide access code" : "Show access code")
             }
+            .onChange(of: model.form.serial) { revealCode = false }
         } footer: {
             VStack(alignment: .leading, spacing: 4) {
                 if let hint = PrinterSettings.codeHint(code.wrappedValue) {

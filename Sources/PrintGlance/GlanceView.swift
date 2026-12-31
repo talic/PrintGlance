@@ -281,9 +281,16 @@ struct CardHeader: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
             if let subtitle {
-                Text(subtitle)
-                    .font(.subheadline)
-                    .foregroundStyle(canceled ? .secondary : stateColor(state, otherwise: .secondary))
+                HStack(spacing: 4) {
+                    if !canceled, let state, [.paused, .failed].contains(PrintState(state)) {
+                        Image(systemName: PrintState(state) == .paused ? "pause.fill" : "xmark.circle.fill")
+                            .foregroundStyle(stateColor(state, otherwise: .primary))
+                            .accessibilityHidden(true)
+                    }
+                    Text(subtitle)
+                }
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.primary.opacity(0.85))
                     // A long printer name gives way in the middle, so the state at the end stays.
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -420,7 +427,7 @@ struct PrinterDetail: View {
 
         if GlanceContent.showsProgress(row), let percent = row.percent {
             HStack(spacing: 8) {
-                CapsuleBar(percent: percent, tint: stateColor(row.state, otherwise: .primary), runoutAt: row.runout?.percent)
+                CapsuleBar(percent: percent, tint: stateColor(row.state, otherwise: .primary), runoutAt: GlanceContent.visibleForecast(row)?.percent)
                 Text("\(percent)%")
                     .font(.subheadline.monospacedDigit())
                     .foregroundStyle(.secondary)
@@ -432,17 +439,16 @@ struct PrinterDetail: View {
             metaRow(row)
         }
 
-        if timed, let runout = row.runout {
+        if let runout = GlanceContent.visibleForecast(row) {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
-                if let hex = runout.color {
-                    FilamentDot(hex: hex)
-                }
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange).accessibilityHidden(true)
                 Text(GlanceContent.runoutLine(runout))
                     .monospacedDigit()
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .font(.caption)
-            .foregroundStyle(.orange)
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(.primary)
         }
 
         if state == .paused, let left = GlanceContent.remainingLine(row) {
@@ -491,7 +497,7 @@ struct PrinterDetail: View {
                 ForEach(Array(lines.enumerated()), id: \.element.code) { i, line in
                     if let reason = line.reason {
                         Text(reason)
-                            .font(.subheadline)
+                            .font(.system(size: i == 0 ? 15 : 13, weight: .semibold))
                             .foregroundStyle(.primary)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.top, i == 0 ? 0 : 6)
@@ -518,7 +524,7 @@ struct PrinterDetail: View {
         if !groups.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(groups.indices, id: \.self) { i in
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: 2) {
                         if groups[i].title != nil {
                             amsHeader(groups[i])
                                 .fontWeight(.medium)
@@ -534,11 +540,11 @@ struct PrinterDetail: View {
                                 } else if let hex = tray.color {
                                     FilamentDot(hex: hex)
                                 }
-                                Text(GlanceContent.trayLine(tray))
+                                Text(GlanceContent.displayedTray(tray, row: row))
                                     .monospacedDigit()
                                     .lineLimit(1)
                                     .truncationMode(.tail)
-                                    .foregroundStyle(empty ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.secondary))
+                                    .foregroundStyle(empty ? AnyShapeStyle(Color.primary.opacity(0.72)) : AnyShapeStyle(Color.primary.opacity(0.85)))
                             }
                         }
                     }
@@ -554,7 +560,7 @@ struct PrinterDetail: View {
         guard group.humid, let title = group.title, let humidity = group.humidity else {
             return Text(group.header ?? "")
         }
-        return Text("\(title) · \(Text(humidity).foregroundStyle(.orange))")
+        return Text("\(title) · \(Text(humidity).bold())")
     }
 
     @ViewBuilder

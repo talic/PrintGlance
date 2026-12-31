@@ -814,7 +814,7 @@ final class GlanceModelTests: XCTestCase {
         let notices = h.notifications.posted.filter { $0.title == "X2D may run out of filament" }
         XCTAssertEqual(notices.count, 1)
         XCTAssertEqual(notices.first?.subtitle, "Benchy")
-        XCTAssertTrue(notices.first?.body.hasPrefix("PLA Matte in A1 runs out") == true, notices.first?.body ?? "")
+        XCTAssertTrue(notices.first?.body.hasPrefix("PLA Matte in A1 may run out") == true, notices.first?.body ?? "")
         XCTAssertNotNil(h.defaults.data(forKey: RunoutTracker.defaultsKey), "survives a relaunch mid-print")
     }
 
@@ -857,7 +857,13 @@ final class GlanceModelTests: XCTestCase {
 
     func testClickedNotificationPicksTheCardOnce() {
         let h = ModelHarness(self)
+        _ = h.add(p1s)
+        var presentations = 0
+        h.model.presentNotificationCard = { presentations += 1 }
+        h.model.notificationClicked(serial: "removed")
+        XCTAssertEqual(presentations, 0)
         h.model.notificationClicked(serial: p1s.serial)
+        XCTAssertEqual(presentations, 1)
         XCTAssertEqual(h.model.takePendingSelection(), p1s.serial)
         XCTAssertNil(h.model.takePendingSelection())
     }

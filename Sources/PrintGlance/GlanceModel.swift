@@ -291,6 +291,9 @@ final class GlanceModel: ObservableObject {
         // Bambu's descriptions for codes without a reason of ours. A tenth of a second or so, usually done before
         // the first printer answers; until then a code without one of our reasons shows as "Error <code>".
         Task.detached(priority: .utility) { GlanceContent.bambuWords.set(BambuCodeList.read(folders: BambuCodeList.folders)) }
+        presentNotificationCard = { [weak self] in
+            if let self { CardWindow.show(model: self, resetSelection: true) }
+        }
         notifyPresenter.model = self
         UNUserNotificationCenter.current().delegate = notifyPresenter
         notifier.setCategories([Self.lookUpCategory()])
@@ -367,8 +370,12 @@ final class GlanceModel: ObservableObject {
         pendingSelection.take()
     }
 
+    var presentNotificationCard: (() -> Void)?
+
     func notificationClicked(serial: String) {
+        guard settings.printers.contains(where: { $0.serial == serial }) else { return }
         pendingSelection.serial = serial
+        presentNotificationCard?()
     }
 
     /// A notice's Look Up button, like the card's Look up. The next panel open shows that printer, as a click would.
@@ -997,11 +1004,12 @@ final class GlanceModel: ObservableObject {
                 log("skipped lost connection alert \(alert.serial): this Mac's network")
                 continue
             }
+            let duration = alert.kind == .finish ? historyRows.first(where: { $0.serial == alert.serial })?.duration : nil
             post(
                 id: alert.identifier,
                 title: alert.title,
                 subtitle: alert.subtitle,
-                body: alert.body,
+                body: GlanceContent.finishMessage(duration: duration) ?? alert.body,
                 serial: alert.serial,
                 code: alert.code,
                 trigger: finishTrigger(alert, now: now)

@@ -78,7 +78,7 @@ struct EntryView: View {
         switch family {
         case .accessoryCircular:
             Group {
-                if let percent = lines.percent {
+                if let percent = lines.percent, !lines.outdated {
                     Gauge(value: Double(min(max(percent, 0), 100)), in: 0 ... 100) {
                         Image(systemName: lines.systemImage)
                     } currentValueLabel: {
@@ -97,8 +97,8 @@ struct EntryView: View {
         case .accessoryRectangular:
             VStack(alignment: .leading, spacing: 2) {
                 Text(lines.title).font(.headline).lineLimit(1)
-                Text(lines.short).monospacedDigit().lineLimit(1)
-                if let percent = lines.percent {
+                Text(lines.outdated ? lines.short : lines.warning ?? lines.short).monospacedDigit().lineLimit(1)
+                if let percent = lines.percent, !lines.outdated {
                     ProgressView(value: Double(min(max(percent, 0), 100)), total: 100)
                 } else if let detail = lines.detail {
                     Text(detail).font(.caption).lineLimit(1)
@@ -106,7 +106,7 @@ struct EntryView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         case .accessoryInline:
-            Label(lines.short, systemImage: lines.systemImage)
+            Label(lines.outdated ? lines.short : lines.warning ?? lines.short, systemImage: lines.systemImage)
         case .systemMedium where entry.cards.count > 1:
             HStack(spacing: 16) {
                 PhoneCard(lines: entry.cards[0])
