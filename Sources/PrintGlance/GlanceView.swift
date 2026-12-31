@@ -18,9 +18,10 @@ struct GlanceView: View {
                 HistoryView(
                     rows: model.historyRows,
                     now: Date(),
-                    onExport: exportHistory,
+                    onExport: { HistoryWindow.export(model) },
                     onClose: { showHistory = false },
-                    onClear: clearHistory
+                    onClear: { HistoryWindow.clear(model) },
+                    onOpen: { showHistory = false; HistoryWindow.show(model: model) }
                 )
             } else {
                 VStack(alignment: .leading, spacing: 12) {
@@ -137,6 +138,7 @@ struct GlanceView: View {
             }
             Divider()
             Button("History") { showHistory = true }
+                .keyboardShortcut("y")
             Button("Settings…") { PreferencesWindow.show(model: model) }
                 .keyboardShortcut(",")
             Divider()
@@ -162,27 +164,12 @@ struct GlanceView: View {
                 .contentShape(Rectangle())
         }
         .menuIndicator(.hidden)
+        .accessibilityLabel("More options")
+        .help("History, settings and updates")
         .menuStyle(.borderlessButton)
         .buttonStyle(.plain)
         // A borderless menu stretches to fill the row, which pulls the icon off the trailing edge.
         .fixedSize()
-    }
-
-    private func exportHistory() {
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.commaSeparatedText]
-        panel.nameFieldStringValue = "printglance-history.csv"
-        panel.begin { response in
-            guard response == .OK, let url = panel.url else { return }
-            model.exportHistory(to: url)
-        }
-    }
-
-    private func clearHistory() {
-        let ended = model.historyRows.filter { !$0.isOpen }.count
-        let message = GlanceContent.clearHistoryMessage(cleared: ended, running: model.historyRows.count - ended)
-        guard SetupWindow.confirm("Clear history?", message, button: "Clear") else { return }
-        model.clearHistory()
     }
 
     /// The card's printer, or the first saved one before any printer has reported.
@@ -246,7 +233,7 @@ struct CardHeader: View {
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
-                .truncationMode(.tail)
+                .truncationMode(.middle)
             if let subtitle {
                 HStack(spacing: 4) {
                     if !canceled, let state, [.paused, .failed].contains(PrintState(state)) {
@@ -281,7 +268,7 @@ struct PrinterList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            ForEach(printers, id: \.id) { p in
+            ForEach(Array(printers.enumerated()), id: \.element.id) { index, p in
                 let shown = p.id == shownId
                 Button {
                     onSelect(p.id)
@@ -318,6 +305,8 @@ struct PrinterList: View {
                         hoveredId = nil
                     }
                 }
+                .keyboardShortcut(KeyEquivalent(Character(String(index + 1))))
+                .help("Show \(p.name) (Command-\(index + 1))")
                 .accessibilityLabel(a11y(p))
                 .accessibilityAddTraits(shown ? .isSelected : [])
                 .contextMenu {
@@ -549,7 +538,7 @@ private struct InventoryView: View {
                 if open {
                     ForEach(group.trays) { tray in
                         let label = tray.label ?? tray.id
-                        let active = row.filamentSlot == label && row.printState.isTimed
+                        let active = GlanceContent.slotInUse(tray, row: row)
                         let value = GlanceContent.spoolValue(tray, row: row)
                         let low = GlanceContent.spoolIsLow(tray)
                         HStack(spacing: 6) {
@@ -626,80 +615,178 @@ private struct FilamentDot: View {
     }
 }
 
+@MainActor
+private enum HistoryWindow {
+    private static var window: NSWindow?
+
+    static func show(model: GlanceModel) {
+        let panel = window ?? NSWindow(contentViewController: NSHostingController(rootView: HistoryPanel(model: model)))
+        window = panel
+        panel.title = "Print History"
+        panel.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+        panel.isReleasedWhenClosed = false
+        if !panel.isVisible { panel.center() }
+        NSApp.activate()
+        panel.makeKeyAndOrderFront(nil)
+    }
+
+    private struct HistoryPanel: View {
+        @ObservedObject var model: GlanceModel
+        var body: some View {
+            HistoryView(rows: model.historyRows, now: Date(), onExport: { HistoryWindow.export(model) },
+                        onClose: { HistoryWindow.window?.close() }, onClear: { HistoryWindow.clear(model) },
+                        standalone: true)
+                .frame(minWidth: 460, idealWidth: 570, minHeight: 340, idealHeight: 540)
+        }
+    }
+
+    static func export(_ model: GlanceModel) {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.commaSeparatedText]
+        panel.nameFieldStringValue = "printglance-history.csv"
+        panel.begin { response in
+            guard response == .OK, let url = panel.url else { return }
+            model.exportHistory(to: url)
+        }
+    }
+
+    static func clear(_ model: GlanceModel) {
+        let ended = model.historyRows.filter { !$0.isOpen }.count
+        let message = GlanceContent.clearHistoryMessage(cleared: ended, running: model.historyRows.count - ended)
+        guard SetupWindow.confirm("Clear history?", message, button: "Clear") else { return }
+        model.clearHistory()
+    }
+
+}
+
 struct HistoryView: View {
     var rows: [JobLogRow]
     var now: Date
     var onExport: () -> Void
     var onClose: () -> Void
     var onClear: () -> Void = {}
+    var onOpen: (() -> Void)? = nil
+    var standalone = false
+    @State private var printer: String?
+    @State private var outcome: String?
+    @State private var expanded: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 4) {
-                Button(action: onClose) {
-                    Image(systemName: "chevron.left")
-                        .frame(width: 16, height: 22)
-                        .contentShape(Rectangle())
+        let printers = GlanceContent.historyPrinters(rows)
+        let days = GlanceContent.historyDays(rows, printer: printer, outcome: outcome, now: now)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                if !standalone {
+                    Button(action: onClose) {
+                        Image(systemName: "chevron.left").frame(width: 22, height: 22).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Back")
+                    .help("Back to printer (Esc)")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Back")
-                Text("History")
-                    .font(.headline)
+                Text("History").font(.headline)
                 Spacer()
+                if let onOpen {
+                    Button(action: onOpen) { Image(systemName: "arrow.up.right.square") }
+                        .accessibilityLabel("Open History in Window")
+                        .help("Open History in Window")
+                }
                 Button("Export CSV", action: onExport)
                     .disabled(rows.isEmpty)
+                    .help("Export all prints, including hidden rows")
             }
             if rows.isEmpty {
                 Text("No prints on this Mac yet.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
             } else {
+                HStack {
+                    if printers.count > 1 {
+                        Picker("Printer", selection: $printer) {
+                            Text("All printers").tag(nil as String?)
+                            ForEach(printers, id: \.serial) { p in Text(p.name).tag(Optional(p.serial)) }
+                        }
+                        .labelsHidden()
+                    }
+                    Picker("Outcome", selection: $outcome) {
+                        Text("All outcomes").tag(nil as String?)
+                        ForEach(["Printing", "Finished", "Failed", "Canceled"], id: \.self) { word in
+                            Text(word).tag(Optional(word))
+                        }
+                    }
+                    .labelsHidden()
+                    if printer != nil || outcome != nil {
+                        Button("Reset") { printer = nil; outcome = nil }
+                    }
+                }
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 8) {
-                        ForEach(rows) { row in
-                            historyRow(row)
+                        if days.isEmpty { Text("No matching prints.").foregroundStyle(.secondary) }
+                        ForEach(days) { day in
+                            Text(day.title).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                                .accessibilityAddTraits(.isHeader)
+                            ForEach(day.rows) { row in
+                                historyRow(row, manyPrinters: printers.count > 1)
+                                Divider()
+                            }
                         }
                     }
                 }
-                .frame(maxHeight: 360)
-                // Only ended prints are cleared, so a lone print in progress offers nothing to clear.
+                .frame(maxHeight: standalone ? .infinity : 340)
                 if rows.contains(where: { !$0.isOpen }) {
-                    Button("Clear History…", action: onClear)
+                    HStack {
+                        Button("Clear History…", role: .destructive, action: onClear)
+                            .buttonStyle(.borderless)
+                        Spacer()
+                        if printer != nil || outcome != nil {
+                            Text("Filters don’t affect export or clear.").font(.caption)
+                        }
+                    }
                 }
             }
         }
         .padding(14)
-        .frame(width: 248, alignment: .leading)
+        .frame(width: standalone ? nil : 428, alignment: .leading)
+        .frame(maxWidth: standalone ? .infinity : nil, maxHeight: standalone ? .infinity : nil, alignment: .topLeading)
         .onExitCommand(perform: onClose)
+        .onChange(of: printers.map(\.serial)) { _, ids in
+            if let printer, !ids.contains(printer) { self.printer = nil }
+            if ids.isEmpty { outcome = nil }
+        }
     }
 
-    private func historyRow(_ row: JobLogRow) -> some View {
-        let manyPrinters = Set(rows.map(\.serial)).count > 1
+    private func historyRow(_ row: JobLogRow, manyPrinters: Bool) -> some View {
+        let title = GlanceContent.historyTitle(row)
         let caption = GlanceContent.historyCaptionParts(row, showPrinter: manyPrinters, now: now)
-        let outcome = Text(caption.outcome)
-        return VStack(alignment: .leading, spacing: 1) {
-            Text(GlanceContent.historyTitle(row))
-                .font(.subheadline)
-                .lineLimit(1)
-                .truncationMode(.tail)
-            // Only the outcome word is tinted.
-            Text("\(Text(caption.lead))\(GlanceContent.historyFailed(row) ? outcome.foregroundStyle(.red) : outcome)")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-            ForEach(GlanceContent.historyNotes(row), id: \.self) { note in
-                Text(note)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
+        let notes = GlanceContent.historyNotes(row)
+        let open = expanded == row.id
+        return VStack(alignment: .leading, spacing: 5) {
+            Button { expanded = open ? nil : row.id } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Image(systemName: open ? "chevron.down" : "chevron.right").font(.caption).frame(width: 12).accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(title).fontWeight(.medium).lineLimit(open ? nil : 1).truncationMode(.middle)
+                        Text(GlanceContent.historySummary(row, showPrinter: manyPrinters)).monospacedDigit().foregroundStyle(.primary.opacity(0.78))
+                        ForEach(notes, id: \.self) { note in Text(note).lineLimit(open ? nil : 2) }
+                    }
+                    Spacer(minLength: 6)
+                    Text(caption.outcome).fontWeight(.medium)
+                        .foregroundStyle(GlanceContent.historyFailed(row) ? Color.red : Color.primary)
+                        .fixedSize()
+                }
+                .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(([title + ", " + caption.lead + caption.outcome] + notes).joined(separator: ". "))
+            .accessibilityValue(open ? "Expanded" : "Collapsed")
+            .accessibilityHint("Show or hide print details.")
+            if open {
+                ForEach(GlanceContent.historyDetails(row), id: \.self) { line in
+                    Text(line).textSelection(.enabled).padding(.leading, 20)
+                }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
+        .font(.subheadline)
     }
 }
 

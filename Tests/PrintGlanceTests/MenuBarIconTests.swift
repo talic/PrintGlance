@@ -162,6 +162,17 @@ final class MenuBarIconModelTests: XCTestCase {
         XCTAssertEqual(h.model.menuMode, .progress)
     }
 
+    func testExistingCompactSettingMigratesUntilAnExplicitChoice() {
+        let h = ModelHarness(self)
+        h.defaults.set(true, forKey: GlanceModel.compactMenuBarKey)
+        h.relaunch()
+        XCTAssertEqual(h.model.menuMode, .compact)
+        h.model.menuMode = .detailed
+        h.relaunch()
+        XCTAssertEqual(h.model.menuMode, .detailed)
+        XCTAssertFalse(h.model.compactMenuBar)
+    }
+
     func testCompactIconIsOffUntilTurnedOnAndStaysOn() throws {
         let h = ModelHarness(self)
         XCTAssertFalse(h.model.compactMenuBar)

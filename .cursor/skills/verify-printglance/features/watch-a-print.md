@@ -13,8 +13,8 @@ Watch a print shows the job name, the state, the finish time, the time left, the
 ## How to get to it (user POV)
 
 - Click the printer icon in the menu bar. The print card opens on the printer the menu bar is showing.
-- While a print is running, the menu bar shows the percent and the finish time. While it is starting, the menu bar shows the stage, such as Heating.
-- With Compact selected in … > Settings… > General, the menu bar shows only the icon.
+- In Detailed mode while a print is running, the menu bar shows the percent and the finish time. While it is starting, the menu bar shows the stage, such as Heating.
+- With Compact selected in … > Settings… > General, the menu bar hides the text. The triangle still warns about another printer.
 - With a printer set up, opening PrintGlance again from Spotlight or Finder shows the same card in a window.
 
 ## Driving it with Screen

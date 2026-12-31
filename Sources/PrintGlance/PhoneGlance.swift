@@ -611,6 +611,7 @@ extension GlanceContent {
         let st = row.printState
         let title = headline(row)
         let age = max(0, Int(now.timeIntervalSince(status.at) / 60))
+        let previousState = (title == row.name ? "" : "\(row.name) · ") + "Last known · \(stateWord(row))"
         let stale = status.unreachable == true || age >= (st.isTimed ? 20 : 65)
         let stamp = age > 0 && age < 60 ? "\(age)m ago" : at(status.at)
         var lines = PhoneLines(
@@ -625,7 +626,7 @@ extension GlanceContent {
         )
         lines.outdated = stale
         if stale {
-            lines.state = "Last known · \(stateWord(row))"
+            lines.state = previousState
             lines.short = "Last seen \(at(status.at))"
             lines.systemImage = offlineImage
         }
@@ -643,7 +644,7 @@ extension GlanceContent {
                     lines.short = "Finish unconfirmed"
                     lines.outdated = true
                     lines.footer = "Last seen " + stamp
-                    lines.state = "Last known · \(stateWord(row))"
+                    lines.state = previousState
                     lines.systemImage = offlineImage
                 }
             }
@@ -668,7 +669,7 @@ extension GlanceContent {
             case .paused: ["Paused", pct]
             default: [pct, lines.hero]
             }
-            if st == .paused, let remaining = remainingLine(row) { lines.extra.append(remaining) }
+            if st == .paused, let remaining = remainingLine(row) { lines.extra.append(remaining + " after resuming") }
             if !lines.outdated {
                 lines.short = parts.compactMap { $0 }.joined(separator: " · ")
             }
@@ -705,7 +706,7 @@ extension GlanceContent {
     /// Why **Connect** is off in the Add Printer sheet: the typed serial is a printer already saved, which
     /// its card's Edit sheet changes instead.
     static func phoneAlreadyAdded(_ form: PrinterSettings, saved: [PrinterSettings]) -> String? {
-        form.saved(in: saved) == nil ? nil : "You already added this printer. To change it, tap Cancel, then tap its card."
+        form.saved(in: saved) == nil ? nil : "You already added this printer. To change it, tap Cancel, tap its card, then tap Edit."
     }
 
     /// When the widget redraws: each minute while any finish time counts down, for up to two hours.
@@ -826,7 +827,7 @@ extension GlanceCopy {
     static func phoneTooMany() -> PhoneAlert {
         PhoneAlert(
             title: "Can't add another printer",
-            message: "PrintGlance watches up to four printers. To add another, tap a printer, then tap Remove Printer."
+            message: "PrintGlance watches up to four printers. To add another, tap a printer, tap Edit, then tap Remove Printer."
         )
     }
 

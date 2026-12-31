@@ -120,15 +120,15 @@ The menu bar shows the printer that needs you most:
 
 The print card opens on the same printer. When the card's title is the job, the line under it names the printer, such as **X2D · Printing**. Below the card, each printer has a row, in the order you added them. A printing row shows the percent and finish time, such as **52% · 4:25 PM**. Other rows show the state, such as **Paused** or **Idle**. A paused printer's icon is orange, and a failed printer's icon is red.
 
-Click a row to see that printer on the card. The next time you open the card, it shows the menu bar's printer again.
+Click a row or press Command and its number (1 to 4) to see that printer on the card. The next time you open the card, it shows the menu bar's printer again.
 
 To change or remove a printer, Control-click its row and choose **Edit…** or **Remove…**. PrintGlance asks before it removes a printer.
 
 ## See recent prints
 
-To see recent prints, click **…** and choose **History**. PrintGlance keeps the last 50 jobs on this Mac, newest first. Each row shows the job name, when it started (such as **14:02 yesterday**), how long it took when PrintGlance saw it start and finish, and **Finished**, **Failed**, **Canceled**, or **Printing**. **Failed** is red, with the reason below it when the printer gave one, such as **The nozzle may be clogged.** A print that paused says how often and why, such as **Paused: The build plate is missing or out of place.** With more than one printer, each row also names the printer, unless the printer's name is already the row's title.
+To see recent prints, click **…** and choose **History**. PrintGlance keeps the last 50 jobs on this Mac, newest first. Each row shows the job name, when it started (such as **14:02** under **Yesterday**), how long it took when PrintGlance saw it start and finish, and **Finished**, **Failed**, **Canceled**, or **Printing**. **Failed** is red, with the reason below it when the printer gave one, such as **The nozzle may be clogged.** A print that paused says how often and why, such as **Paused: The build plate is missing or out of place.** With more than one printer, each row also names the printer, unless the printer's name is already the row's title.
 
-To save the list, click **Export CSV**. To clear it, click **Clear History…** below the list, then click **Clear**. A print in progress stays. To return to the print card, click the back arrow next to **History**, or press Esc.
+Press Command-Y with the card open to see History. Filter by printer or outcome. Expand a job for the full name, recorded times, filament and each pause. If PrintGlance joined midway, **First seen** replaces the start time. The window button opens a resizable copy. Filters only affect the view. To save the list, click **Export CSV**. To clear it, click **Clear History…** below the list, then click **Clear**. A print in progress stays. To return to the print card, click the back arrow next to **History**, or press Esc.
 
 ## Turn on notifications
 
@@ -160,7 +160,7 @@ PrintGlance estimates the runout from the trend in the spool's remaining percent
 
 To see the printer a notice is about, click the notice. The print card opens in a window on that printer. A paused or failed notice with an error code also has **Look Up**. It opens Bambu's page for that code in your browser, like **Look up** on the print card.
 
-When macOS asks for notification permission, click **Allow**. PrintGlance asks when you finish adding your first printer, or the first time a print starts. If notifications for PrintGlance are turned off in System Settings, the **Notifications** menu starts with **Notifications Are Off…**. Choose it to open System Settings at PrintGlance.
+When macOS asks for notification permission, click **Allow**. PrintGlance asks when you finish adding your first printer, or the first time a print starts. If notifications for PrintGlance are turned off in System Settings, the **Notifications** tab starts with **Notifications Are Off…**. Choose it to open System Settings at PrintGlance.
 
 Notices stay on this Mac. They do not appear on iPhone.
 
@@ -220,7 +220,9 @@ The iPhone talks to the printer on your Wi-Fi, the same way the Mac does. It doe
 
 The app adds the printer when it answers, and shows its card. If it does not answer, the app says why, such as **The access code was rejected.** Fix the entry and tap **Connect** again, or tap **Cancel**.
 
-To add another printer, tap **+**. To change a printer's access code, name, or IP address, tap its card, then tap **Save**. To remove it, tap **Remove Printer** there, or swipe left on its card. To update the cards, pull down.
+Tap a printer for its last reading, error codes and filament slots. Pull down to refresh. **Last seen** marks older data or a failed refresh. **Finish unconfirmed** means the estimate has passed without a new reading.
+
+To add another printer, tap **+**. To change a printer, tap its card, tap **Edit**, make your changes and tap **Save**. To remove it, tap **Remove Printer** in Edit or swipe left on its card, then confirm.
 
 The access code you enter stays on that iPhone. Like the Mac app, the iPhone app only reads status and never pauses, stops, or starts a print. With a free Apple account, an app you build yourself stops opening after 7 days. Run it from Xcode again to renew it.
 

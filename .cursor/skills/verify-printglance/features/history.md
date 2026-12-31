@@ -12,7 +12,7 @@ Recent prints lists the last jobs on this Mac, newest first, and can export them
 ## How to get to it (user POV)
 
 - Click the printer icon, click …, and choose History.
-- Read the rows. With more than one printer, a row also names the printer.
+- Filter by outcome or printer, expand a row for timing and filament, or open a separate window. With more than one printer, a row also names the printer.
 - Click Export CSV to save the list. Click the back arrow, or press Esc, to return to the print card.
 
 ## Driving it with Screen
@@ -22,7 +22,7 @@ Preconditions:
 - `verify-printglance.sh doctor` exits 0.
 - No other `swift test` started by this script is running.
 
-- **Rows and export.** Run `.cursor/skills/verify-printglance/verify-printglance.sh drive history`. `PanelScreenTests/testHistoryRowsSayHowEachPrintEnded` exits 0. After the History title, the rows end with · Printing, · 2h 05m · Failed, and · 2h 05m · Finished. Pressing Export CSV runs the export action once.
+- **Rows and export.** Run `.cursor/skills/verify-printglance/verify-printglance.sh drive history`. `PanelScreenTests/testHistoryRowsSayHowEachPrintEnded` exits 0. The row button labels end with · Printing, · 2h 05m · Failed, and · 2h 05m · Finished. Pressing the first row reveals Filament · PLA, pressing it again hides the details. Pressing Export CSV runs the export action once.
 - **Empty list and Back.** The same drive runs `PanelScreenTests/testEmptyHistory`. The text is History, No prints on this Mac yet. Export CSV is disabled. Pressing Back runs the close action once.
 - **Clear is absent while a job is open.** Run `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test --filter 'PanelScreenTests/testClearHistoryIsOfferedOnlyWhenThereIsSomethingToClear$'`. A list with only a print in progress has no Clear History… control.
 
