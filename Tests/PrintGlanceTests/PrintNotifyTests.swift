@@ -136,15 +136,11 @@ final class PrintNotifyTests: XCTestCase {
         XCTAssertEqual(n.observe(row("OFFLINE", jobId: "t1")).alert?.kind, .offline)
     }
 
-    func testPauseDefaultsOnAndMigratesOnce() throws {
+    func testPauseDefaultsOnAndMigratesOnce() {
         XCTAssertTrue(PrintNotifyPrefs.default.pause)
-        let name = "PrintGlance.pause.\(UUID().uuidString)"
-        let d = try XCTUnwrap(UserDefaults(suiteName: name))
-        defer { d.removePersistentDomain(forName: name) }
+        XCTAssertTrue(PrintNotifyPrefs.load(scratchDefaults()).pause, "fresh install")
 
-        XCTAssertTrue(PrintNotifyPrefs.load(d).pause, "fresh install")
-
-        d.removePersistentDomain(forName: name)
+        let d = scratchDefaults()
         PrintNotifyPrefs(finish: true, fail: true, pause: false, offline: true, comingOff: true, quietHours: false).save(d)
         XCTAssertTrue(PrintNotifyPrefs.load(d).pause, "existing install gets pause on once")
 
@@ -180,11 +176,9 @@ final class PrintNotifyTests: XCTestCase {
         XCTAssertFalse(PrintNotify.offlineAlertAllowed(macOnline: false, networkChangedAt: now - 3600, now: now))
     }
 
-    func testLowFilamentPrefDefaultsOnAndSaves() throws {
+    func testLowFilamentPrefDefaultsOnAndSaves() {
         XCTAssertTrue(PrintNotifyPrefs.default.lowFilament)
-        let name = "PrintGlance.lowFilament.\(UUID().uuidString)"
-        let d = try XCTUnwrap(UserDefaults(suiteName: name))
-        defer { d.removePersistentDomain(forName: name) }
+        let d = scratchDefaults()
 
         XCTAssertTrue(PrintNotifyPrefs.load(d).lowFilament, "fresh install")
         var prefs = PrintNotifyPrefs.load(d)
@@ -235,6 +229,17 @@ final class PrintNotifyTests: XCTestCase {
         let out = n.observe(GlanceContent(result: .doc(PrintDoc(v: 1, updatedAt: nil, focusId: "x2d", printers: [paused]))))
         XCTAssertEqual(out.alert?.subtitle, "plate_8")
         XCTAssertEqual(out.alert?.body, "The build plate is missing or out of place.")
+    }
+
+    func testAPrinterWithNoNameIsPrinterInEveryNotice() {
+        var n = PrintNotify(prefs: .default)
+        var running = Printer(id: "x2d", name: "", state: "RUNNING", percent: 16, job: "Benchy", jobId: "t1")
+        _ = n.observe(fleet(focus: "x2d", [running]))
+        running.state = "PAUSE"
+        XCTAssertEqual(n.observe(fleet(focus: "x2d", [running])).alert?.title, "Printer paused")
+        XCTAssertEqual(GlanceContent.noticeName(running), "Printer")
+        running.name = "X2D"
+        XCTAssertEqual(GlanceContent.noticeName(running), "X2D")
     }
 
     func testACanceledPrintSendsNoFailedNotice() {
@@ -296,6 +301,28 @@ final class PrintNotifyTests: XCTestCase {
         pending.serial = "x2d"
         XCTAssertEqual(pending.take(), "x2d", "the last click wins")
         XCTAssertNil(pending.take())
+    }
+
+    /// The same pause seen again after a lost connection is not a second pause.
+    func testAPauseSeenAgainAfterALostConnectionIsTheSamePause() {
+        var n = PrintNotify(prefs: .default)
+        _ = n.observe(row("RUNNING", jobId: "t1"))
+        XCTAssertEqual(n.observe(row("PAUSE", jobId: "t1")).alert?.kind, .pause)
+        _ = n.observe(row("OFFLINE", jobId: "t1"))
+        let back = n.observe(row("PAUSE", jobId: "t1"))
+        XCTAssertEqual(back.alerts, [])
+        XCTAssertEqual(back.clears, ["pg.offline.x2d"])
+    }
+
+    /// A relaunch has no last state: a printer first seen Offline, then Finished, Failed, or Paused, is no edge.
+    func testTheFirstReportsAfterLaunchAreStillNoEdges() {
+        for state in ["FINISH", "FAILED", "PAUSE"] {
+            var n = PrintNotify(prefs: .default)
+            XCTAssertNil(n.observe(row("OFFLINE", jobId: "t1")).alert, "not reached yet: \(state)")
+            let first = n.observe(row(state, jobId: "t1"))
+            XCTAssertEqual(first.alerts, [], state)
+            XCTAssertEqual(first.clears, ["pg.offline.x2d"], "last session's lost connection goes: \(state)")
+        }
     }
 
     private func row(_ state: String, jobId: String?, job: String? = "Print in Parts") -> GlanceContent {

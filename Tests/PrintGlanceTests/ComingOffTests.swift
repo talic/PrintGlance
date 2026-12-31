@@ -91,10 +91,8 @@ final class ComingOffTests: XCTestCase {
         XCTAssertNil(e.consider(printer: printer("RUNNING", remainingS: 1480, jobId: "t3"), prefs: prefs))
     }
 
-    func testLeadTimePrefLoadsAndSaves() throws {
-        let name = "PrintGlance.lead.\(UUID().uuidString)"
-        let d = try XCTUnwrap(UserDefaults(suiteName: name))
-        defer { d.removePersistentDomain(forName: name) }
+    func testLeadTimePrefLoadsAndSaves() {
+        let d = scratchDefaults()
 
         XCTAssertEqual(PrintNotifyPrefs.load(d).comingOffLead, 10, "fresh install")
         var prefs = PrintNotifyPrefs.load(d)
@@ -492,9 +490,7 @@ final class ComingOffTests: XCTestCase {
     }
 
     func testPersistRoundTrip() {
-        let name = "PrintGlance.comingoff.\(UUID().uuidString)"
-        let d = UserDefaults(suiteName: name)!
-        defer { d.removePersistentDomain(forName: name) }
+        let d = scratchDefaults()
         let start = Date(timeIntervalSince1970: 1_700_000_000)
         var c = ComingOff()
         _ = c.consider(
@@ -530,6 +526,15 @@ final class ComingOffTests: XCTestCase {
         c.save(d)
         XCTAssertNil(d.object(forKey: "pg.comingoff.remain"))
         XCTAssertEqual(ComingOff.load(d), c)
+    }
+
+    func testASavedFireTimeThatDoesntReadCostsOnlyThatJob() {
+        let d = scratchDefaults()
+        d.set(["x2d|t1": "scheduled", "p1s|j1": "scheduled", "a1|t": "done", "bad": 7] as [String: Any], forKey: ComingOff.listKey)
+        d.set(["x2d|t1": 1_700_003_000, "p1s|j1": "soon", "bad": 5] as [String: Any], forKey: ComingOff.fireAtKey)
+        let c = ComingOff.load(d)
+        XCTAssertEqual(c.scheduledFireAt, ["x2d|t1": 1_700_003_000])
+        XCTAssertEqual(c.phase, ["x2d|t1": .scheduled, "p1s|j1": .scheduled, "a1|t": .done])
     }
 
     // MARK: - What the user sees when time left doesn't keep pace with the clock

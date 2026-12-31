@@ -48,10 +48,8 @@ final class FilamentAlertTests: XCTestCase {
     }
 
     /// Saved, so a relaunch mid-print doesn't send it again.
-    func testLowFilamentNoticeSurvivesARelaunch() throws {
-        let name = "PrintGlance.filament.\(UUID().uuidString)"
-        let d = try XCTUnwrap(UserDefaults(suiteName: name))
-        defer { d.removePersistentDomain(forName: name) }
+    func testLowFilamentNoticeSurvivesARelaunch() {
+        let d = scratchDefaults()
         var alert = FilamentAlert()
         XCTAssertNotNil(alert.consider(spool("PLA", 15, slot: "A1")))
         alert.save(d)
@@ -59,6 +57,15 @@ final class FilamentAlertTests: XCTestCase {
         XCTAssertNil(relaunched.consider(spool("PLA", 14, slot: "A1")))
         relaunched.forget("x2d")
         XCTAssertNotNil(relaunched.consider(spool("PLA", 14, slot: "A1")), "a removed printer's notices go")
+    }
+
+    /// A notice saved next to one that doesn't read stays sent.
+    func testASavedNoticeNextToOneThatDoesntReadStaysSent() {
+        let d = scratchDefaults()
+        d.set(Data(#"{"fired":[7,"x2d|A1|task-1"]}"#.utf8), forKey: FilamentAlert.defaultsKey)
+        var alert = FilamentAlert.load(d)
+        XCTAssertNil(alert.consider(spool("PLA", 14, slot: "A1")))
+        XCTAssertNotNil(alert.consider(spool("PLA", 14, slot: "A2")), "another slot still warns")
     }
 
     func testHistoryListsEachFilamentOnce() {

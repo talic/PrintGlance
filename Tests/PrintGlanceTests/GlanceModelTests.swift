@@ -901,6 +901,43 @@ final class GlanceModelTests: XCTestCase {
         XCTAssertEqual(h.model.historyRows.first?.endedAt?.timeIntervalSince1970 ?? 0, row.endedAt!.timeIntervalSince1970, accuracy: 1)
     }
 
+    func testSleepKeepsTheCardButOnlyAFreshActiveStateRestartsTiming() throws {
+        let h = ModelHarness(self)
+        let links = h.add(x2d, p1s)
+        for link in links { link.answer(Report.running(percent: 0)) }
+        h.model.prepareForSleep()
+        h.model.reconnectAfterWake()
+        links.forEach { $0.accept() }
+        h.model.tick()
+        links[1].report(Report.running())
+        links[0].report(Report.ams(remain: 70))
+        XCTAssertEqual(h.row(x2d.serial)?.state, "RUNNING", "still showing the old row during the wake grace")
+        links.forEach { $0.report(Report.state("FINISH")) }
+
+        let missed = try XCTUnwrap(h.model.historyRows.first { $0.serial == x2d.serial })
+        XCTAssertEqual(missed.outcome, JobLog.outcomeOK)
+        XCTAssertNil(missed.endedAt)
+        XCTAssertNil(missed.duration)
+        XCTAssertNil(h.model.occupancyEndedAt(for: try XCTUnwrap(h.row(x2d.serial))))
+        XCTAssertNotNil(h.model.historyRows.first { $0.serial == p1s.serial }?.duration)
+        XCTAssertEqual(h.notifications.titles().filter { $0 == "X2D finished" }.count, 1)
+    }
+
+    func testAPrintThatFinishedWhileOfflineStillNotifiesWithoutAnEndTime() throws {
+        let h = ModelHarness(self)
+        let link = try XCTUnwrap(h.add(x2d).first)
+        link.answer(Report.running(percent: 0))
+        link.report(["gcode_state": ""])
+        XCTAssertEqual(h.row(x2d.serial)?.state, "OFFLINE")
+        link.report(Report.state("FINISH"))
+        let alerts = h.notifications.posted.filter { !$0.id.hasPrefix("pg.comingoff.") }
+        XCTAssertEqual(alerts.map(\.title), ["Lost connection to X2D", "X2D finished"])
+        XCTAssertTrue(h.notifications.removed.contains("pg.offline.\(x2d.serial)"))
+        XCTAssertEqual(h.model.historyRows.first?.outcome, JobLog.outcomeOK)
+        XCTAssertNil(h.model.historyRows.first?.endedAt)
+        XCTAssertNil(h.model.occupancyEndedAt)
+    }
+
     func testHistoryRecoveryRetriesTheBackupAndLogsNoPrintDetails() throws {
         let h = ModelHarness(self)
         let fm = FileManager.default

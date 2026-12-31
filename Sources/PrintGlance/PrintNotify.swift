@@ -262,7 +262,7 @@ struct PrintNotify {
     /// "X2D paused" over "Benchy · 62%" over the reason. The code shows only when there's no reason:
     /// the card lists every code with a Look up link.
     private static func alert(_ kind: PrintNotifyKind, _ row: Printer) -> PrintNotifyAlert {
-        let name = row.name.isEmpty ? "Printer" : row.name
+        let name = GlanceContent.noticeName(row)
         let job = row.job.flatMap { $0.isEmpty ? nil : $0 }
         let progress = row.percent.flatMap { $0 > 0 ? "\($0)%" : nil }
         let title: String
@@ -283,5 +283,11 @@ struct PrintNotify {
         }
         let code = kind == .fail || kind == .pause ? GlanceContent.leadErrorCode(row) : nil
         return PrintNotifyAlert(kind: kind, title: title, subtitle: subtitle, body: body, serial: row.id, code: code)
+    }
+}
+
+extension GlanceContent {
+    static func noticeName(_ row: Printer) -> String {
+        row.name.isEmpty ? "Printer" : row.name
     }
 }

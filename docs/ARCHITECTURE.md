@@ -158,7 +158,7 @@ Temperatures are only filled while Starting, so rows stay equal between reports 
 
 - Each report sets it to now + **120 s** (`BambuPrint.staleAfter`). A printer that stops talking goes Offline after two minutes.
 - A dropped connection pulls it in to at most now + **30 s** (`offlineGrace`), so a quick reconnect doesn't flash Offline.
-- `willSleep` freezes an online printer online (`.distantFuture`); `didWake` gives it 30 s to report again. A printer that was already offline stays offline.
+- `willSleep` freezes an online printer online (`.distantFuture`); `didWake` gives it 30 s to report again. A printer that was already offline stays offline. After sleep or an Offline row, `Link.awaitingStateAfterGap` keeps timing separate from the cached display. On the first fresh `gcode_state`, the model drops the old timing and unloading estimate before processing the report. A fresh Starting or Printing state resumes history timing. A finish seen first can still alert, with no inferred end time.
 
 An offline row keeps the last report's fields and adds `lastSeen` and `lastState`, so the card can say "Was printing · 52% · Layer 18 / 29" and "Expected to finish 16:25". `lastSeen` is nil while online so rows stay equal between messages.
 
@@ -266,7 +266,7 @@ Print alerts read printer and state first, then the job, then why: the title is 
 
 Grams an hour needs the print's real speed. `Pace` takes it from the clock: seconds per percent since the first percent change the app saw, pauses left out, once that covers 3%. Before that, and when reports arrive in a burst, it is the printer's `mc_remaining_time` spread over the percent left. The same pace turns the runout into a clock time. The rules trade early for right: a missed runout still pauses the print and sends Print Paused.
 
-Readings under 5% are left out: the AMS estimate swings by a couple of points near empty and can read 0% with filament left (measured on an X2D). A rise of 10 points or a different filament or color in the slot is a new spool. The earliest runout before 100% becomes `row.runout`: the card draws an orange notch on the bar and a line such as "PLA Matte in A2 may run out around 15:45." ("is about to run out" under 5 minutes; no time while paused), and names another slot with the same filament and color that AMS backup may switch to. State is saved under `pg.runout` so a relaunch mid-print keeps the readings; a fit saved by an older build doesn't decode, and that print starts over.
+Readings under 5% are left out: the AMS estimate swings by a couple of points near empty and can read 0% with filament left (measured on an X2D). A rise of 10 points or a different filament or color in the slot is a new spool. The earliest runout before 100% becomes `row.runout`: the card draws an orange notch on the bar and a line such as "PLA Matte in A2 may run out around 15:45." ("is about to run out" under 5 minutes; no time while paused), and names another slot with the same filament and color that AMS backup may switch to. State is saved under `pg.runout` so a relaunch mid-print keeps the readings; an obsolete or damaged fit starts over for that spool while valid readings and sent notices survive.
 
 ## Errors: codes, reasons, lookup
 
@@ -358,6 +358,8 @@ Preferences live in the `local.PrintGlance` domain (`UserDefaults.standard` in t
 | iPhone: App Group `group.<PG_ID>` defaults, `printers` and `pg.phone.statuses` | The iPhone's printers (same shape and cap of four as the Mac's, codes included) and each one's last `PhoneStatus`, as a JSON array. |
 | `~/Library/Application Support/BambuStudio/hms/` and Bambu Studio's `Contents/Resources/hms/` | Bambu Studio's code lists, read once at launch for Bambu's descriptions of error codes, never written. |
 | `~/Library/Logs/PrintGlance.log` | Connection log: a line at each launch with the version, build, and the app's path (`launched 1.8.0 (27) /Applications/PrintGlance.app`, from `GlanceModel.launchLine`), then connects, drops, IP changes, each `pushall` sent again to a printer that hasn't sent its state (`no state from <serial>, asking again`), skipped alerts, and failed writes of `jobs.json` and `printers.json`. Wiped at launch when over 1 MB, before the launch line. Serials and IPs appear here; access codes never do. |
+
+Saved reminders, low-filament notices, runout measurements and learned lateness are decoded per entry. One damaged value leaves the other printers’ records intact. Saved percentages and unloading times use the same bounds as live readings.
 
 Changing `CFBundleIdentifier` orphans all of the above.
 

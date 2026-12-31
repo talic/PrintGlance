@@ -80,6 +80,8 @@ final class GlanceModel: ObservableObject {
         var failed = false
         /// CONNACK for this attempt. A prior session can still have `hasReport`.
         var handshake = false
+        /// The cached state still drives the card during wake and reconnect. It cannot vouch for a finish.
+        var awaitingStateAfterGap = true
         var reconnectAttempt = 0
         /// CONNACK time of the current session, nil when not connected.
         var connectedAt: Date?
@@ -348,7 +350,7 @@ final class GlanceModel: ObservableObject {
         ) { [weak self] _ in
             // Inline, not a Task: the freeze must land before the Mac sleeps.
             MainActor.assumeIsolated {
-                self?.links.values.forEach { $0.snapshot.willSleep() }
+                self?.prepareForSleep()
             }
         }
     }
@@ -586,7 +588,14 @@ final class GlanceModel: ObservableObject {
         historyRows = jobLog.recent(JobLog.cap)
     }
 
-    private func reconnectAfterWake() {
+    func prepareForSleep() {
+        for link in links.values {
+            link.snapshot.willSleep()
+            link.awaitingStateAfterGap = true
+        }
+    }
+
+    func reconnectAfterWake() {
         links.values.forEach { $0.snapshot.didWake() }
         if links.isEmpty {
             applySettingsAndConnect()
@@ -799,7 +808,17 @@ final class GlanceModel: ObservableObject {
         // Connected once the printer talks, not at CONNACK: the access code alone gets a CONNACK, and a
         // serial that isn't the printer's subscribes to a topic it never sends on.
         setLink(id, .connected)
-        link.snapshot.ingest(obj)
+        let now = Date()
+        if !link.snapshot.isOnline(now: now) { link.awaitingStateAfterGap = true }
+        // Wait for an actual state. A tick, another printer or an AMS delta can all replay the old
+        // Running row before the first fresh report. Only a new active state can restart timing.
+        if link.awaitingStateAfterGap, let report = BambuJSON.dict(obj["print"]),
+           let state = BambuJSON.stringValue(report["gcode_state"]), !state.isEmpty {
+            link.awaitingStateAfterGap = false
+            jobLog.hadTimed[id] = nil
+            overrun.promises[id] = nil
+        }
+        link.snapshot.ingest(obj, now: now)
         publishSnapshot(reported: id)
     }
 
@@ -831,6 +850,7 @@ final class GlanceModel: ObservableObject {
             // switched off.
             for i in doc.printers.indices where doc.printers[i].printState == .offline {
                 let id = doc.printers[i].id
+                links[id]?.awaitingStateAfterGap = true
                 if let link = links[id],
                    Pushall.awaitingState(handshake: link.handshake, hasState: link.snapshot.hasState, asks: link.asks)
                 {
@@ -870,7 +890,7 @@ final class GlanceModel: ObservableObject {
                 if row.printState == .printing, let r = row.runout, runout.shouldNotify(serial: row.id, runout: r) {
                     post(
                         id: "runout.\(row.id).\(row.jobId ?? "").\(r.tray ?? "")",
-                        title: "\(row.name) may run out of filament",
+                        title: "\(GlanceContent.noticeName(row)) may run out of filament",
                         subtitle: row.job ?? "",
                         body: GlanceContent.runoutLine(r),
                         serial: row.id

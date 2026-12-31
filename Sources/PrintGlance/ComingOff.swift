@@ -103,15 +103,14 @@ struct ComingOff: Equatable {
 
     static func load(_ d: UserDefaults) -> ComingOff {
         var out = ComingOff()
-        if let raw = d.dictionary(forKey: listKey) as? [String: String] {
-            for (k, v) in raw {
-                if let p = ComingOffPhase(rawValue: v) {
-                    out.phase[k] = p
-                }
-            }
+        // A malformed entry must not reschedule other printers' notices or repeat a delivered one.
+        out.phase = (d.dictionary(forKey: listKey) ?? [:]).compactMapValues {
+            ($0 as? String).flatMap(ComingOffPhase.init(rawValue:))
         }
-        if let fireAt = d.dictionary(forKey: fireAtKey) as? [String: Int] {
-            out.scheduledFireAt = fireAt
+        for (key, value) in d.dictionary(forKey: fireAtKey) ?? [:] where out.phase[key] == .scheduled {
+            if let seconds = value as? Int, seconds > 0, seconds <= Self.seconds(.distantFuture) {
+                out.scheduledFireAt[key] = seconds
+            }
         }
         return out
     }
@@ -265,8 +264,7 @@ struct ComingOff: Equatable {
             return wasQuiet ? nil : ComingOffAction.cancelOnly(id)
         }
 
-        let name = printer.name.isEmpty ? "Printer" : printer.name
-        let title = "\(name) finishing soon"
+        let title = "\(GlanceContent.noticeName(printer)) finishing soon"
         let subtitle = printer.job ?? ""
         // Already inside the lead time: say what is actually left.
         let minutes = fireInS > 0 ? prefs.comingOffLead : (remainingS + 59) / 60
