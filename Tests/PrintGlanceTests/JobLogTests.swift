@@ -338,6 +338,69 @@ final class JobLogTests: XCTestCase {
         XCTAssertNil(loaded.rows[0].failCode)
     }
 
+    func testOneBadRowKeepsTheOtherPrintsAndTheOriginalBytes() throws {
+        let url = scratchDirectory().appendingPathComponent("jobs.json")
+        let fixture = try XCTUnwrap(Bundle.module.url(forResource: "jobs-one-bad-row", withExtension: "json", subdirectory: "Fixtures"))
+        let original = try Data(contentsOf: fixture)
+        try original.write(to: url)
+
+        var log = JobLog.load(from: url)
+        XCTAssertEqual(log.rows.map(\.jobId), ["t3", "t1"])
+        XCTAssertEqual(log.rows.first?.pauses, ["0500-8062"])
+        XCTAssertEqual(log.rows.first?.isOpen, true)
+        XCTAssertEqual(log.rows.last?.duration, 90 * 60)
+        XCTAssertEqual(log.loadProblem?.logLine, "jobs.json: skipped 1 unreadable print")
+        XCTAssertEqual(try Data(contentsOf: url), original, "launch leaves the original in place")
+
+        let backup = try XCTUnwrap(log.save(to: url))
+        XCTAssertEqual(backup.lastPathComponent, "jobs.json.bad")
+        XCTAssertEqual(try Data(contentsOf: backup), original)
+        XCTAssertNil(try log.save(to: url), "back up only on the first replacement")
+        let again = JobLog.load(from: url)
+        XCTAssertEqual(again.rows, log.rows)
+        XCTAssertNil(again.loadProblem)
+    }
+
+    func testNoUsableHistoryStillPreservesTheFileAndAnyEarlierBackup() throws {
+        for json in [#"{"rows":[{"name":"cut"#, #"{"rows":[null,42,{"jobId":"bad"}]}"#, #"{"other":[]}"#] {
+            let url = scratchDirectory().appendingPathComponent("jobs.json")
+            let earlier = url.appendingPathExtension("bad")
+            let original = Data(json.utf8)
+            try Data("earlier".utf8).write(to: earlier)
+            try original.write(to: url)
+
+            var log = JobLog.load(from: url)
+            XCTAssertTrue(log.rows.isEmpty)
+            XCTAssertNotNil(log.loadProblem)
+            XCTAssertEqual(try Data(contentsOf: url), original)
+            log.observe(printers: [row("RUNNING", jobId: "new")], now: Date(timeIntervalSince1970: 1_700_000_000))
+            let backup = try XCTUnwrap(log.save(to: url))
+            XCTAssertEqual(backup.lastPathComponent, "jobs.json.bad2")
+            XCTAssertEqual(try Data(contentsOf: backup), original)
+            XCTAssertEqual(try String(contentsOf: earlier, encoding: .utf8), "earlier")
+            XCTAssertEqual(JobLog.load(from: url).rows, log.rows)
+        }
+    }
+
+    func testARepairNeverOverwritesARestoredHistory() throws {
+        let url = scratchDirectory().appendingPathComponent("jobs.json")
+        try Data("truncated".utf8).write(to: url)
+        var log = JobLog.load(from: url)
+        let restored = Data(#"{"rows":[{"serial":"s","jobId":"t","name":"P","startAt":"2026-12-01T10:00:00Z"}]}"#.utf8)
+        try restored.write(to: url)
+        XCTAssertThrowsError(try log.save(to: url))
+        XCTAssertEqual(try Data(contentsOf: url), restored)
+        XCTAssertEqual(JobLog.load(from: url).rows.map(\.jobId), ["t"])
+    }
+
+    func testMissingAndClearedHistoryNeedNoRecovery() throws {
+        let url = scratchDirectory().appendingPathComponent("jobs.json")
+        var log = JobLog.load(from: url)
+        XCTAssertNil(log.loadProblem)
+        XCTAssertNil(try log.save(to: url))
+        XCTAssertNil(JobLog.load(from: url).loadProblem)
+    }
+
     func testHistoryNotesSayWhyItFailedAndHowOftenItPaused() {
         var row = JobLogRow(
             serial: "x2d", name: "X2D", jobId: "t1", job: "Benchy", filament: nil,

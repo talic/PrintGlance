@@ -1,5 +1,14 @@
 import Foundation
 
+/// Decode a saved collection one entry at a time so a malformed entry doesn't discard its neighbors.
+struct Lenient<Value: Decodable>: Decodable {
+    let value: Value?
+
+    init(from decoder: any Decoder) {
+        value = try? Value(from: decoder)
+    }
+}
+
 struct JobLogRow: Codable, Equatable, Sendable, Identifiable {
     var serial: String
     var name: String
@@ -46,7 +55,35 @@ struct JobLog {
     static let outcomeCanceled = "canceled"
 
     /// On-disk shape of jobs.json.
-    private struct Envelope: Codable { var rows: [JobLogRow] }
+    private struct Envelope: Encodable { var rows: [JobLogRow] }
+    private struct SavedHistory: Decodable { var rows: [Lenient<JobLogRow>] }
+
+    /// Keep the source bytes until the first successful save. Never log them or a decoder's error.
+    enum LoadProblem {
+        case unreadable
+        case damaged(original: Data, skipped: Int?)
+
+        var logLine: String {
+            switch self {
+            case .unreadable: "jobs.json: couldn't read history. Changes won't be saved this session."
+            case .damaged(_, nil): "jobs.json: couldn't decode history"
+            case let .damaged(_, n?): "jobs.json: skipped \(n) unreadable \(n == 1 ? "print" : "prints")"
+            }
+        }
+    }
+
+    private(set) var loadProblem: LoadProblem?
+
+    private enum RecoveryError: LocalizedError {
+        case changed, backupFailed
+
+        var errorDescription: String? {
+            switch self {
+            case .changed: "History changed on disk. Reopen PrintGlance to load it."
+            case .backupFailed: "Couldn't back up the damaged history. The original is unchanged."
+            }
+        }
+    }
 
     var rows: [JobLogRow] = []
     /// Process-local. Not written to disk.
@@ -64,20 +101,66 @@ struct JobLog {
     }
 
     static func load(from url: URL) -> JobLog {
-        guard let data = try? Data(contentsOf: url) else { return JobLog() }
+        let data: Data
+        do {
+            data = try readFile(url)
+        } catch CocoaError.fileReadNoSuchFile {
+            return JobLog()
+        } catch {
+            return JobLog(loadProblem: .unreadable)
+        }
         let dec = JSONDecoder()
         dec.dateDecodingStrategy = .iso8601
-        guard let env = try? dec.decode(Envelope.self, from: data) else { return JobLog() }
-        return JobLog(rows: env.rows)
+        guard let env = try? dec.decode(SavedHistory.self, from: data) else {
+            return JobLog(loadProblem: .damaged(original: data, skipped: nil))
+        }
+        let rows = env.rows.compactMap(\.value)
+        let skipped = env.rows.count - rows.count
+        let problem: LoadProblem? = skipped > 0 ? .damaged(original: data, skipped: skipped) : nil
+        return JobLog(loadProblem: problem, rows: rows)
     }
 
-    /// Makes the folder again if it went missing. Throws when the file wasn't written.
-    func save(to url: URL) throws {
+    /// Don't follow a link in place of the history or one of its backups.
+    private static func readFile(_ url: URL) throws -> Data {
+        let attributes = try FileManager.default.attributesOfItem(atPath: url.path(percentEncoded: false))
+        guard attributes[.type] as? FileAttributeType == .typeRegular else { throw CocoaError(.fileReadUnknown) }
+        return try Data(contentsOf: url)
+    }
+
+    /// Preserve the original at its current permissions. A failed atomic write can retry with the same backup.
+    private static func backUp(_ url: URL, original: Data) throws -> URL {
+        guard try readFile(url) == original else { throw RecoveryError.changed }
+        var number = 1
+        while true {
+            let backup = url.appendingPathExtension(number == 1 ? "bad" : "bad\(number)")
+            do {
+                try FileManager.default.copyItem(at: url, to: backup)
+                return backup
+            } catch CocoaError.fileWriteFileExists {
+                if (try? readFile(backup)) == original { return backup }
+                number += 1
+            } catch {
+                throw RecoveryError.backupFailed
+            }
+        }
+    }
+
+    /// Never replace an unreadable history. For damaged JSON, return the backup's name for the log.
+    @discardableResult
+    mutating func save(to url: URL) throws -> URL? {
+        let backup: URL?
+        switch loadProblem {
+        case .unreadable: throw CocoaError(.fileReadUnknown)
+        case let .damaged(original, _): backup = try Self.backUp(url, original: original)
+        case nil: backup = nil
+        }
         let enc = JSONEncoder()
         enc.dateEncodingStrategy = .iso8601
         let data = try enc.encode(Envelope(rows: rows))
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try data.write(to: url, options: .atomic)
+        loadProblem = nil
+        return backup
     }
 
     mutating func observe(printers: [Printer], now: Date = Date()) {

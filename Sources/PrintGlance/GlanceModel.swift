@@ -190,6 +190,12 @@ final class GlanceModel: ObservableObject {
             guard let self, self.availableUpdate != tag else { return }
             self.availableUpdate = tag
         }
+        // Trim before the first log line, including a warning about the history we just loaded.
+        // ponytail: crude 1 MB cap, wipes all history; rotate instead if old lines ever matter.
+        if let size = try? logURL.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 1_000_000 {
+            try? FileManager.default.removeItem(at: logURL)
+        }
+        if let problem = log.loadProblem { self.log(problem.logLine) }
     }
 
     nonisolated static let defaultLogURL = FileManager.default.homeDirectoryForCurrentUser
@@ -245,7 +251,13 @@ final class GlanceModel: ObservableObject {
     }
 
     private func saveJobLog() {
-        saveFile(jobLogURL) { try jobLog.save(to: $0) }
+        // A read error needs a fresh load. Retrying a write from an empty log could erase a valid file.
+        if case .unreadable = jobLog.loadProblem { return }
+        saveFile(jobLogURL) { url in
+            if let backup = try jobLog.save(to: url) {
+                log("jobs.json: saved original as \(backup.lastPathComponent)")
+            }
+        }
     }
 
     var strip: StripPresentation {
@@ -294,10 +306,6 @@ final class GlanceModel: ObservableObject {
     }
 
     func start() {
-        // ponytail: crude 1 MB cap, wipes all history; rotate instead if old lines ever matter.
-        if let size = try? logURL.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 1_000_000 {
-            try? FileManager.default.removeItem(at: logURL)
-        }
         log(Self.launchLine(info: Bundle.main.infoDictionary, bundlePath: Bundle.main.bundlePath))
         // Bambu's descriptions for codes without a reason of ours. A tenth of a second or so, usually done before
         // the first printer answers; until then a code without one of our reasons shows as "Error <code>".

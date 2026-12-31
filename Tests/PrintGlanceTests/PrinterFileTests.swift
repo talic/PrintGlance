@@ -177,8 +177,8 @@ final class PrinterFileTests: XCTestCase {
         try PrinterFile.make(doc: PrintDoc(v: 1, printers: [row("IDLE")]), reports: [:], history: [], now: now)
             .save(to: gone.appendingPathComponent(PrinterFile.fileName))
         try FileManager.default.removeItem(at: gone)
-        try JobLog(rows: [JobLogRow(serial: "s", name: "Voyager", jobId: "t1", startAt: now)])
-            .save(to: gone.appendingPathComponent("jobs.json"))
+        var history = JobLog(rows: [JobLogRow(serial: "s", name: "Voyager", jobId: "t1", startAt: now)])
+        try history.save(to: gone.appendingPathComponent("jobs.json"))
         XCTAssertEqual(JobLog.load(from: gone.appendingPathComponent("jobs.json")).rows.map(\.jobId), ["t1"])
     }
 }

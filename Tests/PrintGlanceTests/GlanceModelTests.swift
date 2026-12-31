@@ -901,6 +901,60 @@ final class GlanceModelTests: XCTestCase {
         XCTAssertEqual(h.model.historyRows.first?.endedAt?.timeIntervalSince1970 ?? 0, row.endedAt!.timeIntervalSince1970, accuracy: 1)
     }
 
+    func testHistoryRecoveryRetriesTheBackupAndLogsNoPrintDetails() throws {
+        let h = ModelHarness(self)
+        let fm = FileManager.default
+        let original = Data(#"""
+        {"rows":[{"serial":"private-id","job":"Private job","startAt":"broken"},
+                 {"serial":"s","name":"P","jobId":"earlier","startAt":"2026-11-01T10:00:00Z","outcome":"ok"}]}
+        """#.utf8)
+        try original.write(to: h.jobsURL)
+        h.relaunch()
+        XCTAssertEqual(h.model.historyRows.map(\.jobId), ["earlier"])
+        XCTAssertTrue(h.logText.contains("jobs.json: skipped 1 unreadable print"))
+        let link = try XCTUnwrap(h.add(x2d).first)
+        link.accept()
+        try fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: h.dir.path)
+        defer { try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: h.dir.path) }
+        link.report(Report.running(task: "new"))
+        link.report(Report.state("FINISH", task: "new"))
+        XCTAssertEqual(try Data(contentsOf: h.jobsURL), original, "no replacement without a backup")
+        XCTAssertTrue(h.logText.contains("Couldn't back up the damaged history"))
+        XCTAssertEqual(h.logText.components(separatedBy: "jobs.json: ").count - 1, 2, "one load warning and one write failure")
+
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: h.dir.path)
+        link.report(Report.state("FINISH", task: "new"))
+        XCTAssertEqual(try Data(contentsOf: h.jobsURL.appendingPathExtension("bad")), original)
+        XCTAssertTrue(h.logText.contains("jobs.json: saved original as jobs.json.bad"))
+        XCTAssertFalse(h.logText.contains("Private job"))
+        XCTAssertFalse(h.logText.contains("private-id"))
+        h.relaunch()
+        XCTAssertEqual(h.model.historyRows.map(\.jobId), ["new", "earlier"])
+        XCTAssertEqual(h.model.historyRows.map(\.outcome), ["ok", "ok"])
+    }
+
+    func testAReadFailureNeverReplacesValidHistoryEvenIfAccessReturns() throws {
+        let h = ModelHarness(self)
+        let original = Data(#"{"rows":[{"serial":"s","name":"P","jobId":"saved","startAt":"2026-11-01T10:00:00Z"}]}"#.utf8)
+        try original.write(to: h.jobsURL)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: h.jobsURL.path)
+        h.relaunch()
+        var unreadable = JobLog.load(from: h.jobsURL)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: h.jobsURL.path)
+        XCTAssertThrowsError(try unreadable.save(to: h.jobsURL))
+        let link = try XCTUnwrap(h.add(x2d).first)
+        link.accept()
+        link.report(Report.running(task: "new"))
+        XCTAssertEqual(h.model.historyRows.map(\.jobId), ["new"], "tracking still works in memory")
+        link.report(Report.state("FINISH", task: "new"))
+        h.model.clearHistory()
+        XCTAssertEqual(h.logText.components(separatedBy: "jobs.json: ").count - 1, 1)
+        XCTAssertTrue(h.logText.contains("couldn't read history"))
+        XCTAssertEqual(try Data(contentsOf: h.jobsURL), original)
+        h.relaunch()
+        XCTAssertEqual(h.model.historyRows.map(\.jobId), ["saved"])
+    }
+
     func testClearingHistoryForgetsPastPrintsOnDisk() throws {
         let h = ModelHarness(self)
         let links = h.add(x2d, p1s)
