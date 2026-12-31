@@ -11,7 +11,7 @@ Why a print stopped shows a short reason and the error code when a print pauses 
 ## How to get to it (user POV)
 
 - Click the printer icon while the menu bar shows a pause icon, or an X.
-- On the paused card, read the reason under the layer line, then the error code. Look up opens Bambu's page in the browser.
+- On the paused card, read the reason above progress, then the error code. Look up opens Bambu's page in the browser.
 - On the failed card, read Failed, the reason, and the error code.
 
 ## Driving it with Screen
@@ -21,7 +21,7 @@ Preconditions:
 - `verify-printglance.sh doctor` exits 0.
 - No other `swift test` started by this script is running.
 
-- **Paused with a code.** Run `.cursor/skills/verify-printglance/verify-printglance.sh drive why-it-stopped`. `CardScreenTests/testPausedSaysWhyAndOffersTheLookup` exits 0. The card contains Filament ran out in AMS A, slot 1., Error 0700-2000-0002-0001, and a link named Look up error 0700-2000-0002-0001. It shows 1h 24m left and does not show a finish clock.
+- **Paused with a code.** Run `.cursor/skills/verify-printglance/verify-printglance.sh drive why-it-stopped`. `CardScreenTests/testPausedSaysWhyAndOffersTheLookup` exits 0. The card contains Filament ran out in AMS A, slot 1., Error 0700-2000-0002-0001, and a link named Look up error 0700-2000-0002-0001. It shows Runout for A1 and 1h 24m left and does not show a finish clock.
 - **Failed.** The same drive runs `CardScreenTests/testFailed`. The card contains Benchy, Failed, The nozzle overheated. Turn the printer off and have it checked., and Error 0300-806E. It does not contain 37%.
 - **No code.** Run `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test --filter 'CardScreenTests/testPausedWithoutACodeSaysSo$'`. The card contains No error reported. and has no link.
 

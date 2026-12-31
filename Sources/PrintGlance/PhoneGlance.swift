@@ -9,6 +9,7 @@ import Network
 struct PhoneStatus: Codable, Equatable, Sendable {
     var printer: Printer
     var at: Date
+    var unreachable: Bool? = nil
 }
 
 /// The printers (up to four, like the Mac) and their last statuses, shared by the iPhone app and widget
@@ -57,7 +58,14 @@ struct PhoneStore {
     func record(_ outcomes: [String: PrinterFetch.Outcome], at date: Date) {
         var fresh: [PhoneStatus] = []
         for case let .printer(row) in outcomes.values { fresh.append(PhoneStatus(printer: row, at: date)) }
-        save(statuses.filter { old in !fresh.contains { $0.printer.id == old.printer.id } } + fresh)
+        let retained = statuses.compactMap { old -> PhoneStatus? in
+            guard let outcome = outcomes[old.printer.id] else { return old }
+            guard case .failed = outcome else { return nil }
+            var cached = old
+            cached.unreachable = true
+            return cached
+        }
+        save(retained + fresh)
     }
 }
 
@@ -541,6 +549,8 @@ struct PhoneLines: Equatable, Sendable {
     /// The color of the state's symbol and the bar. The state's words stay gray: orange text on white is
     /// too faint to read. Nil keeps them plain.
     var tint: PhoneTint? = nil
+    var warning: String? = nil
+    var outdated = false
 }
 
 /// A card that needs you: the Mac card's orange for Paused and red for Failed.
@@ -600,33 +610,54 @@ extension GlanceContent {
         let row = status.printer
         let st = row.printState
         let title = headline(row)
+        let age = max(0, Int(now.timeIntervalSince(status.at) / 60))
+        let stale = status.unreachable == true || age >= (st.isTimed ? 20 : 65)
+        let stamp = age > 0 && age < 60 ? "\(age)m ago" : at(status.at)
         var lines = PhoneLines(
             id: row.id,
             title: title,
             // With a job in the title, name the printer, so two printers' cards tell apart.
             state: title == row.name ? subtitle(row) : "\(row.name) · \(subtitle(row))",
-            footer: "Updated \(at(status.at))",
+            footer: (stale ? "Last seen " : "Updated ") + stamp,
             short: stateWord(row),
             systemImage: strip(row: row).systemImage,
             tint: phoneTint(row)
         )
+        lines.outdated = stale
+        if stale {
+            lines.state = "Last known · \(stateWord(row))"
+            lines.short = "Last seen \(at(status.at))"
+            lines.systemImage = offlineImage
+        }
         switch st {
         case .printing, .starting:
             if let s = row.remainingS, s > 0 {
                 let end = status.at + TimeInterval(s)
                 // Whole minutes, rounded up, so a moment after the printer said 84 minutes it still says 1h 24m.
                 let left = Int((end.timeIntervalSince(now) / 60).rounded(.up)) * 60
-                lines.hero = at(end)
-                lines.detail = left > 0 ? "\(formatRemain(left)) left" : "Should be done"
+                if left > 0 {
+                    lines.hero = stale ? nil : at(end)
+                    lines.detail = stale ? "Estimated finish \(at(end))" : "\(formatRemain(left)) left"
+                } else {
+                    lines.detail = "Finish unconfirmed"
+                    lines.short = "Finish unconfirmed"
+                    lines.outdated = true
+                    lines.footer = "Last seen " + stamp
+                    lines.state = "Last known · \(stateWord(row))"
+                    lines.systemImage = offlineImage
+                }
             }
         case .paused:
-            lines.hero = hero(row)
             lines.detail = errorReason(row)
+            lines.warning = runoutSlot(row).map { "\($0) is out of filament" } ?? lines.detail ?? "No error reported."
         case .failed:
             // Canceled: the state line already says so; say how far it got instead.
             lines.detail = isCanceled(row) ? stoppedLine(row) : errorReason(row)
         default:
             break
+        }
+        if st == .failed, !isCanceled(row) {
+            lines.warning = lines.detail?.split(separator: ".").first.map(String.init) ?? "Check the printer"
         }
         if st.isTimed {
             lines.percent = row.percent
@@ -637,7 +668,10 @@ extension GlanceContent {
             case .paused: ["Paused", pct]
             default: [pct, lines.hero]
             }
-            lines.short = parts.compactMap { $0 }.joined(separator: " · ")
+            if st == .paused, let remaining = remainingLine(row) { lines.extra.append(remaining) }
+            if !lines.outdated {
+                lines.short = parts.compactMap { $0 }.joined(separator: " · ")
+            }
         }
         return lines
     }
@@ -683,7 +717,16 @@ extension GlanceContent {
             let left = status.at.timeIntervalSince(now) + TimeInterval(s)
             return min(120, max(0, Int(left / 60) + 1))
         }.max() ?? 0
-        return (0 ... minutes).map { now + TimeInterval($0 * 60) }
+        var dates = Set((0 ... minutes).map { now + TimeInterval($0 * 60) })
+        for status in statuses {
+            let threshold = status.at + (status.printer.printState.isTimed ? 20 : 65) * 60
+            if threshold > now { dates.insert(threshold) }
+            if status.printer.printState.isActive, let remaining = status.printer.remainingS, remaining > 0 {
+                let end = status.at + TimeInterval(remaining)
+                if end > now, end > now + TimeInterval(minutes * 60) { dates.insert(end) }
+            }
+        }
+        return dates.sorted()
     }
 
     /// When the widget asks the printers again: every 15 minutes while any prints (or just after the first

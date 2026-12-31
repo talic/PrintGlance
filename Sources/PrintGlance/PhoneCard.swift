@@ -22,6 +22,7 @@ struct PhoneCard: View {
                             .accessibilityHidden(true)
                     }
                     Text(lines.state)
+                        .truncationMode(.middle)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -35,7 +36,13 @@ struct PhoneCard: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
             }
-            if let detail = lines.detail {
+            if let warning = lines.warning {
+                Text(warning)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(3)
+                    .minimumScaleFactor(0.8)
+                    .layoutPriority(2)
+            } else if let detail = lines.detail {
                 Text(detail)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -63,7 +70,7 @@ struct PhoneCard: View {
             if let footer = lines.footer {
                 Text(footer)
                     .font(.caption2)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.primary.opacity(0.8))
                     .monospacedDigit()
                     .lineLimit(1)
             }

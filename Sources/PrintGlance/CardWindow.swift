@@ -21,11 +21,11 @@ enum CardWindow {
 
     /// One window, reused. An open window comes to the front as it is; a closed one opens on the menu bar's
     /// printer with History shut, as the panel does.
-    static func show(model: GlanceModel) {
+    static func show(model: GlanceModel, resetSelection: Bool = false) {
         let window = self.window ?? makeWindow()
         let first = self.window == nil
         self.window = window
-        if !window.isVisible {
+        if !window.isVisible || resetSelection {
             // Opens again where it was closed, by its top-left corner, as the card's height may have changed.
             let topLeft = NSPoint(x: window.frame.minX, y: window.frame.maxY)
             let hosting = NSHostingController(rootView: GlanceView(model: model, inWindow: true).fixedSize())
@@ -33,6 +33,7 @@ enum CardWindow {
             window.setContentSize(hosting.view.fittingSize)
             if first { window.center() } else { window.setFrameTopLeftPoint(topLeft) }
         }
+        if window.isMiniaturized { window.deminiaturize(nil) }
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
     }

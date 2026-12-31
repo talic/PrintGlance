@@ -156,6 +156,7 @@ final class PhoneGlanceTests: XCTestCase {
         XCTAssertEqual(store.statuses.first { $0.printer.id == "20P9AJ5B0700123" }, PhoneStatus(printer: x2dRow, at: fetched + 900))
         XCTAssertEqual(store.statuses.first { $0.printer.id == p1s.serial }?.at, fetched, "a printer that didn't answer keeps its last status")
 
+        XCTAssertEqual(store.statuses.first { $0.printer.id == p1s.serial }?.unreachable, true)
         store.save([p1s])
         XCTAssertEqual(store.statuses.map(\.printer.id), [p1s.serial], "a removed printer's status goes too")
     }
@@ -185,12 +186,13 @@ final class PhoneGlanceTests: XCTestCase {
         ))
         XCTAssertEqual(lines(Rows.printing(), at: fetched + 5).detail, "1h 24m left", "seconds after the look, still the printer's minutes")
         let later = lines(Rows.printing(), at: fetched + 30 * 60)
-        XCTAssertEqual(later.hero, "15:26", "the finish time holds between looks")
-        XCTAssertEqual(later.detail, "54m left")
+        XCTAssertNil(later.hero)
+        XCTAssertEqual(later.footer, "Last seen 30m ago")
+        XCTAssertEqual(later.detail, "Estimated finish 15:26")
         XCTAssertEqual(later.percent, 52, "the percent is what the printer said, not a guess")
-        XCTAssertEqual(lines(Rows.printing(), at: fetched + 84 * 60 - 30).detail, "1m left")
-        XCTAssertEqual(lines(Rows.printing(), at: fetched + 84 * 60).detail, "Should be done")
-        XCTAssertEqual(lines(Rows.printing(), at: fetched + 24 * 3600).footer, "Updated 14:02 yesterday")
+        XCTAssertEqual(lines(Rows.printing(), at: fetched + 84 * 60 - 30).detail, "Estimated finish 15:26")
+        XCTAssertEqual(lines(Rows.printing(), at: fetched + 84 * 60).detail, "Finish unconfirmed")
+        XCTAssertEqual(lines(Rows.printing(), at: fetched + 24 * 3600).footer, "Last seen 14:02 yesterday")
     }
 
     func testStartingNamesTheStage() {
@@ -203,12 +205,13 @@ final class PhoneGlanceTests: XCTestCase {
     func testPausedHoldsTimeLeftAndSaysWhy() {
         let l = lines(Rows.paused())
         XCTAssertEqual(l.state, "X2D · Paused")
-        XCTAssertEqual(l.hero, "1h 24m left", "a paused finish time slides, so it shows time left")
+        XCTAssertNil(l.hero)
+        XCTAssertEqual(l.warning, "A1 is out of filament")
         XCTAssertEqual(l.detail, "Filament ran out in AMS A, slot 1.")
         XCTAssertEqual(l.short, "Paused · 52%")
         XCTAssertEqual(l.systemImage, "pause.fill")
         XCTAssertEqual(l.tint, .paused, "orange, like the Mac card")
-        XCTAssertEqual(lines(Rows.paused(), at: fetched + 3600).hero, "1h 24m left")
+        XCTAssertEqual(lines(Rows.paused(), at: fetched + 3600).extra.last, "1h 24m left")
     }
 
     func testFailedFinishedAndIdle() {
@@ -284,8 +287,8 @@ final class PhoneGlanceTests: XCTestCase {
 
         var long = Rows.printing()
         long.remainingS = 10 * 3600
-        XCTAssertEqual(GlanceContent.phoneEntryDates([printing, PhoneStatus(printer: long, at: fetched)], now: fetched).count, 121)
-        XCTAssertEqual(GlanceContent.phoneEntryDates([paused], now: fetched), [fetched])
+        XCTAssertEqual(GlanceContent.phoneEntryDates([printing, PhoneStatus(printer: long, at: fetched)], now: fetched).count, 122)
+        XCTAssertEqual(GlanceContent.phoneEntryDates([paused], now: fetched), [fetched, fetched + 1200])
         XCTAssertEqual(GlanceContent.phoneEntryDates([], now: fetched), [fetched])
     }
 
@@ -516,8 +519,8 @@ final class PhoneGlanceTests: XCTestCase {
         let medium = try Screen(PhoneCard(lines: lines(Rows.paused()), showsExtra: true).frame(width: 320, height: 140))
         assertReadsWell(medium)
         XCTAssertEqual(medium.texts, [
-            "Benchy", "X2D · Paused", "1h 24m left", "Filament ran out in AMS A, slot 1.", "52%",
-            "Layer 18 / 29", "PLA Matte  80%", "Updated 14:02",
+            "Benchy", "X2D · Paused", "A1 is out of filament", "52%",
+            "Layer 18 / 29", "1h 24m left", "Updated 14:02",
         ])
     }
 }

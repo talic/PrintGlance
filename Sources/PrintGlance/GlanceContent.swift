@@ -818,6 +818,11 @@ struct GlanceContent: Equatable, Sendable {
 
     /// "Took 4h 43m" under a finished print's hero, when PrintGlance saw the print start and end.
     /// The start is History's: when PrintGlance first saw the job.
+    static func finishMessage(duration: TimeInterval?) -> String? {
+        guard let duration, duration >= 60 else { return nil }
+        return "Took \(formatRemain(Int(duration)))."
+    }
+
     static func tookLine(_ row: Printer, startedAt: Date?, endedAt: Date?) -> String? {
         guard row.printState == .finished, let startedAt, let endedAt else { return nil }
         let seconds = Int(endedAt.timeIntervalSince(startedAt))
@@ -857,7 +862,31 @@ struct GlanceContent: Equatable, Sendable {
         return "Layer \(layer)"
     }
 
+    /// Only a slot-specific HMS message identifies a tray. A generic runout never implies A1.
+    static func runoutSlot(_ row: Printer) -> String? {
+        guard showsErrors(row), let code = row.hmsCode else { return nil }
+        let groups = code.split(separator: "-").compactMap { UInt16($0, radix: 16) }
+        guard groups.count == 4, groups[2] == 2, groups[3] == 1, groups[1] & 0xF0FF == 0x2000 else { return nil }
+        let module = groups[0] >> 8
+        let unit = Int(groups[0] & (module == 0x18 ? 0x7F : 0xFF))
+        let slot = Int(groups[1] >> 8 & 0xF)
+        guard unit < 8, slot < 4, [0x07, 0x12, 0x18].contains(module) else { return nil }
+        if module == 0x18 { return BambuPrint.unitLabel(128 + unit) }
+        return "\(BambuPrint.unitLabel(unit))\(slot + 1)"
+    }
+
+    static func displayedTray(_ tray: AMSTray, row: Printer) -> String {
+        let label = tray.label ?? tray.id
+        return runoutSlot(row) == label ? "\(label) · Runout" : trayLine(tray)
+    }
+
+    static func visibleForecast(_ row: Printer) -> Runout? {
+        guard row.printState.isTimed, runoutSlot(row) == nil else { return nil }
+        return row.runout
+    }
+
     static func filamentLine(_ row: Printer) -> String? {
+        if let slot = runoutSlot(row), row.filamentSlot == nil || row.filamentSlot == slot { return nil }
         var text: String?
         if let fil = row.filament, !fil.isEmpty {
             if let remain = row.filamentRemain {
@@ -875,19 +904,19 @@ struct GlanceContent: Equatable, Sendable {
         return text
     }
 
-    /// "PLA Matte in A2 runs out around 15:45." under the bar, and the runout notice body.
+    /// "PLA Matte in A2 may run out around 15:45." under the bar, and the runout notice body.
     static func runoutLine(_ r: Runout) -> String {
         let what = [r.name ?? "Filament", r.tray.map { "in \($0)" }].compactMap { $0 }.joined(separator: " ")
         var line: String
         if r.soon {
-            line = "\(what) is about to run out."
+            line = "\(what) may run out soon."
         } else if let at = r.at {
-            line = "\(what) runs out around \(at)."
+            line = "\(what) may run out around \(at)."
         } else {
-            line = "\(what) runs out at about \(r.percent)%."
+            line = "\(what) may run out at about \(r.percent)%."
         }
         if let backup = r.backup {
-            line += " AMS may switch to \(backup)."
+            line += " Matching filament in \(backup)."
         }
         return line
     }

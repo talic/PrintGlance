@@ -44,7 +44,7 @@ final class CardScreenTests: XCTestCase {
         var row = Rows.printing()
         row.runout = Runout(percent: 78, at: "15:45", tray: "A1", name: "PLA Matte", color: "F5C6A0FF", backup: "A3")
         let s = try screen(row)
-        XCTAssertTrue(s.has("PLA Matte in A1 runs out around 15:45. AMS may switch to A3."), "\(s.texts)")
+        XCTAssertTrue(s.has("PLA Matte in A1 may run out around 15:45. Matching filament in A3."), "\(s.texts)")
     }
 
     func testStartingShowsTheStageAndHeaters() throws {
@@ -58,12 +58,23 @@ final class CardScreenTests: XCTestCase {
         XCTAssertEqual(s.texts, [
             "Benchy", "Paused",
             "Filament ran out in AMS A, slot 1.", "Error 0700-2000-0002-0001",
-            "52%", "Layer 18 / 29", "PLA Matte  80%",
+            "52%", "Layer 18 / 29",
             "1h 24m left",
-            "AMS A · Humid", "A1 · PLA Matte  80%", "A2 · PLA Basic  12%", "A3 · Empty", "A4 · PETG HF  40%",
+            "AMS A · Humid", "A1 · Runout", "A2 · PLA Basic  12%", "A3 · Empty", "A4 · PETG HF  40%",
         ], "the reason leads; time left, which holds still while paused, follows the bar")
         XCTAssertFalse(s.has("16:25"), "a paused finish time slides, so the card shows time left")
         XCTAssertEqual(try s.control("Look up error 0700-2000-0002-0001").role, "AXLink")
+    }
+
+    func testRunoutRequiresMatchingSlotAndStop() {
+        var row = Rows.paused(hms: "0701-2200-0002-0001")
+        XCTAssertEqual(GlanceContent.runoutSlot(row), "B3")
+        row.filamentSlot = "A1"
+        XCTAssertNotNil(GlanceContent.filamentLine(row))
+        row.state = "RUNNING"
+        XCTAssertNil(GlanceContent.runoutSlot(row))
+        XCTAssertNil(GlanceContent.finishMessage(duration: nil))
+        XCTAssertEqual(GlanceContent.finishMessage(duration: 3670), "Took 1h 01m.")
     }
 
     func testPausedWithTwoCodesExplainsEach() throws {

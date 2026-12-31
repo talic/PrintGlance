@@ -65,8 +65,8 @@ When the menu bar is full, macOS hides the icons that don't fit. To keep the Pri
 The **Add Printer** window opens the first time you open PrintGlance, and whenever you open the app while no printer is set up. To add another printer, click the printer icon in the menu bar, click **…**, and choose **Add Printer…**.
 
 1. If macOS asks to use the local network, click **Allow**.
-2. Under **Printers on this Wi-Fi**, click your printer. A printer you already added shows **Added**.
-3. Enter the **Access code** from the printer's screen. **Name** is optional.
+2. Under **Printers on this Wi-Fi**, choose your printer. A single new printer is selected automatically. A printer you already added shows **Added**.
+3. Enter the **Access code** from the printer's screen. Use the eye to show or hide it. **Name** is optional.
 4. Click **Connect**.
 
 PrintGlance waits for the printer to answer. When the window shows **Connected**, the printer is set up. After your first printer, the window says PrintGlance is in your menu bar and offers **Open at login**, which starts turned on. Click **Done**. When macOS asks to send notifications, click **Allow**.
@@ -77,7 +77,7 @@ If the printer does not connect, the window says why, such as **The access code 
 
 To change a printer's access code or IP address later, click **…** and choose **Edit** followed by the printer's name. Enter the new value and click **Save**. The window shows the serial number but can't change it, because another serial is another printer. Add that one instead. To remove the printer, click **Remove…** in that window. If the printer rejects its access code, the print card shows **Update Access Code…**, which opens the same window.
 
-The access code stays on this Mac. PrintGlance does not send it to the internet.
+Changing the selected printer clears its previous code. The access code stays on this Mac. PrintGlance does not send it to the internet.
 
 To see which version you are running, click **…**. The version is near the bottom of the menu.
 
@@ -88,7 +88,7 @@ Click the printer icon to open the print card.
 | Printer | Menu bar | Print card |
 |---|---|---|
 | Starting | The stage: **Heating**, **Leveling**, **Loading**, **Unloading**, **Calibrating**, **Cleaning**, **Homing**, or **Starting** | The full stage, such as **Loading filament**, plus the finish time and time left when the printer sends them. Right under them, how far the heaters have got, such as **Nozzle 186 / 220° · Bed 48 / 60°**, and the chamber while it heats. Then the filament. The progress bar and layer appear once printing starts. On a dual-nozzle printer, the nozzle shown is the one in use |
-| Printing | Percent and finish time | Finish time, time left, percent, layer, filament name, remaining filament, and color. On a dual-nozzle printer such as H2D, **Left** or **Right** next to the filament. If a spool looks set to run out first, an orange mark on the progress bar where it should run out and a line such as **PLA Matte in A2 runs out around 15:45.** |
+| Printing | Percent and finish time | Finish time, time left, percent, layer, filament name, remaining filament, and color. On a dual-nozzle printer such as H2D, **Left** or **Right** next to the filament. If a spool looks set to run out first, an orange mark on the progress bar where it should run out and a line such as **PLA Matte in A2 may run out around 15:45.** |
 | Paused | A pause icon and percent | Why it paused comes first. For common problems, a short reason, such as **Filament ran out in AMS A, slot 2.** For other codes, Bambu's own description, read from Bambu Studio's code lists on this Mac; for the few Bambu doesn't describe, **The printer sent a message Bambu doesn't describe.** Under it, the error code, such as **Error 0700-2100-0002-0001**, with **Look up** to open Bambu's page for it in your browser. When the printer sends two codes, each has its own reason. A message the printer was already showing a minute or more before it paused isn't taken as the reason, since it was there before the pause. With no code, **No error reported.** Then the percent, layer, filament, time left (not a finish time, because it moves while paused), and the AMS trays |
 | Finished | A checkmark and how long ago it finished, such as **40m ago**. After 2 hours, only the checkmark | How long ago it finished, such as **40m ago**. After 2 hours, the time it finished instead, such as **14:02 yesterday**. Then how long the print took, such as **Took 4h 43m**, when PrintGlance saw it start and finish, and the AMS trays. If PrintGlance was not running when the print finished, no time |
 | Failed | An X | **Failed**, the reason as for Paused, and the error code with **Look up**. Then how far it got, such as **Stopped at 52% · Layer 18 / 29**, and the AMS trays. The **Print Failed** notice starts with the reason and ends with the error code |
@@ -142,7 +142,7 @@ Click **…** and open **Notifications**. Turn on the events you want:
 
 **Quiet Hours** starts turned off. The others start turned on.
 
-Each notice names the printer first, then the job and how far it got, then why. A paused print reads **X2D paused**, then **Benchy · 52%**, then a short reason for common problems, such as **Filament ran out in AMS A, slot 2.** For other codes it gives Bambu's own description. When neither PrintGlance nor Bambu Studio's lists know the code, the notice gives the code instead. With no code, a paused print reads **The printer reported no problem. It was probably paused on the printer or in an app.** The print card always lists the codes, each with **Look up**. Notification Center stacks each printer's notices on their own.
+Each notice names the printer first, then the job and how far it got, then why. A paused print reads **X2D paused**, then **Benchy · 52%**, then a short reason for common problems, such as **Filament ran out in AMS A, slot 2.** For other codes it gives Bambu's own description. When neither PrintGlance nor Bambu Studio's lists know the code, the notice gives the code instead. With no code, a paused print reads **The printer reported no problem. It was probably paused on the printer or in an app.** A slot that reports a runout shows **Runout** instead of its remaining estimate. The print card always lists the codes, each with **Look up**. Notification Center stacks each printer's notices on their own.
 
 A notice leaves Notification Center once it's no longer true. When a printer starts or resumes printing, its finished, paused, and failed notices go. When PrintGlance hears from a printer again, its lost connection notice goes. **History** keeps what happened to each print.
 
@@ -156,7 +156,7 @@ PrintGlance estimates the runout from the trend in the spool's remaining percent
 
 **Quiet Hours** keeps the night quiet. To choose the hours, open it and choose **9 PM–6 AM**, **10 PM–7 AM**, **11 PM–8 AM**, or **Midnight–9 AM** on this Mac's clock. On a 24-hour clock they read **22:00–07:00**. To stop it, choose **Off**. In those hours, **Print Finished** waits until the hours end. If the next print starts before then, or you turn **Print Finished** off, the held notice is dropped. **Print Finishing Soon** is skipped in those hours. **Print Failed**, **Print Paused**, **Lost Connection**, and **Low Filament** still appear.
 
-To see the printer a notice is about, click the notice, then click the printer icon in the menu bar. The print card opens on that printer. A paused or failed notice with an error code also has **Look Up**. It opens Bambu's page for that code in your browser, like **Look up** on the print card.
+To see the printer a notice is about, click the notice. The print card opens in a window on that printer. A paused or failed notice with an error code also has **Look Up**. It opens Bambu's page for that code in your browser, like **Look up** on the print card.
 
 When macOS asks for notification permission, click **Allow**. PrintGlance asks when you finish adding your first printer, or the first time a print starts. If notifications for PrintGlance are turned off in System Settings, the **Notifications** menu starts with **Notifications Are Off…**. Choose it to open System Settings at PrintGlance.
 
@@ -201,7 +201,7 @@ You do not need **LAN Only Mode** or **Developer Mode**. PrintGlance only reads 
 
 The `iOS` folder has a small iPhone app with a Home Screen and Lock Screen widget. It watches up to four printers, like the Mac app, and shows their progress, finish times, and why a print paused. The widget shows the printer that needs you, the same one the menu bar picks. The medium size shows two printers side by side. There is no download. You build it with Xcode onto your own iPhone.
 
-The iPhone talks to the printer on your Wi-Fi, the same way the Mac does. It does not need the Mac. The iPhone shows the printer's own time left, without the minutes the Mac app learns to add. It reads the printer when you open the app and about every 15 minutes in the widget, when iOS allows. Away from that Wi-Fi, the widget shows what the printer last said and when, and counts down to the finish time.
+The iPhone talks to the printer on your Wi-Fi, the same way the Mac does. It does not need the Mac. The iPhone shows the printer's own time left, without the minutes the Mac app learns to add. It reads the printer when you open the app and about every 15 minutes in the widget, when iOS allows. After a failed refresh or a late update, the card says **Last seen**. If the estimated finish passes without a fresh report, it says **Finish unconfirmed**.
 
 1. Create `iOS/Local.xcconfig` with your Apple team ID and a bundle ID that nobody else has registered:
 
@@ -213,7 +213,7 @@ The iPhone talks to the printer on your Wi-Fi, the same way the Mac does. It doe
 2. Open `iOS/PrintGlance.xcodeproj`, choose your iPhone, and click **Run**.
 3. Open the app. The **Add Printer** screen opens. When iOS asks to find devices on your local network, tap **Allow**.
 4. Under **Printers on this Wi-Fi**, tap your printer. A printer you haven't added shows its serial number, which the printer's screen also shows. One you already added shows **Added**. If your printer is not listed, tap **Search Again**, or type its IP address and serial number.
-5. Enter the **Access code** from the printer's screen. **Name** is optional. Tap **Connect**.
+5. Enter the **Access code** from the printer's screen. Use the eye to show or hide it. **Name** is optional. Tap **Connect**.
 6. Touch and hold the Home Screen or Lock Screen, tap **Edit**, then **Add Widget**, and choose **PrintGlance**.
 
 The app adds the printer when it answers, and shows its card. If it does not answer, the app says why, such as **The access code was rejected.** Fix the entry and tap **Connect** again, or tap **Cancel**.

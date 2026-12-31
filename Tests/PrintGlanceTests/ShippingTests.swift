@@ -215,6 +215,12 @@ final class ShippingTests: XCTestCase {
         XCTAssertNotNil(Data(base64Encoded: AppUpdate.signingKey), "the key the README's signature check uses")
     }
 
+    func testAttentionAndFreshnessPromises() throws {
+        try readme(contains: "The print card opens in a window on that printer.")
+        try readme(contains: "**Finish unconfirmed**")
+        try readme(contains: "**Runout** instead of its remaining estimate")
+    }
+
     func testDailyUpdateCheck() throws {
         try readme(contains: "Once a day PrintGlance checks GitHub.")
         XCTAssertEqual(AppUpdate.day, 24 * 60 * 60)

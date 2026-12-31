@@ -29,6 +29,20 @@ final class SetupWorkflowTests: XCTestCase {
         XCTAssertFalse(f.manual, "found something, so the IP fields stay folded")
     }
 
+    func testDiscoverySelectsOnlyNewPrinterAndDropsCodeOnChange() async {
+        let h = ModelHarness(self)
+        h.network.hits = [garage]
+        let f = flow(h)
+        f.scan()
+        let done = await eventually { !f.scanning }
+        XCTAssertTrue(done && f.isSelected(garage))
+        f.draft.accessCode = "temporary"
+        f.pick(garage)
+        XCTAssertFalse(f.draft.accessCode.isEmpty)
+        f.pick(office)
+        XCTAssertTrue(f.draft.accessCode.isEmpty)
+    }
+
     func testFindingNothingOpensManualEntry() async {
         let h = ModelHarness(self)
         let f = flow(h)

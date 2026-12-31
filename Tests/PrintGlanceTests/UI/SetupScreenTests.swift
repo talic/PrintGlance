@@ -38,6 +38,7 @@ final class SetupScreenTests: XCTestCase {
             "A1 mini, 192.0.2.22",
             "Printer not listed?",
             "Access code",
+            "Show access code",
             "Name",
             "Cancel",
             "Connect",
@@ -129,6 +130,7 @@ final class SetupScreenTests: XCTestCase {
             "IP address",
             "Serial number",
             "Access code",
+            "Show access code",
             "Name",
             "Cancel",
             "Connect",
@@ -141,12 +143,15 @@ final class SetupScreenTests: XCTestCase {
         let f = SetupFlow(mode: .edit(serial: "00M09A350100123"), saved: saved)
         f.found = [garage, office]
         let s = try screen(f)
-        XCTAssertEqual(s.controls.map(\.label), ["Access code", "Name", "IP address", "Remove…", "Cancel", "Save"])
+        XCTAssertEqual(s.controls.map(\.label), ["Access code", "Show access code", "Name", "IP address", "Remove…", "Cancel", "Save"])
         XCTAssertEqual(s.texts, [
             "Update the access code or IP address. On the printer, open Settings, then LAN or Network.",
             "00M09A350100123",
         ])
-        XCTAssertEqual(try s.control("Access code").value, "12345678")
+        XCTAssertFalse(try s.control("Access code").value == f.draft.accessCode)
+        try s.press("Show access code")
+        XCTAssertTrue(try s.control("Access code").value == f.draft.accessCode)
+        try s.press("Hide access code")
         XCTAssertEqual(try s.control("Name").value, "Office X1C")
         XCTAssertEqual(try s.control("IP address").value, "192.0.2.21")
         XCTAssertTrue(try s.control("Remove…").enabled)
