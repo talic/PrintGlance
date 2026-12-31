@@ -28,6 +28,42 @@ final class PrintTimingTests: XCTestCase {
         XCTAssertEqual(h.notifications.posted.last?.body, "About 6 minutes left.")
     }
 
+    /// A1 and P1 printers send only what changed, so a value both prints share comes once.
+    func testAReprintKeepsWhatThePrinterDoesNotSendAgain() throws {
+        for task in ["t1", "t2"] {
+            let h = ModelHarness(self)
+            let link = try XCTUnwrap(h.add(printer).first)
+            link.answer(Report.running())
+            link.report(["gcode_state": "FINISH", "mc_percent": 100, "layer_num": 29, "mc_remaining_time": 0])
+            if task != "t1" { link.report(["task_id": task]) }
+            link.report(["gcode_state": "PREPARE"])
+            XCTAssertNil(h.row(printer.serial)?.percent, task)
+            link.report(["gcode_state": "RUNNING", "mc_percent": 0, "mc_remaining_time": 60, "layer_num": 0])
+            link.report(["mc_percent": 40, "mc_remaining_time": 36, "layer_num": 12])
+            let row = try XCTUnwrap(h.row(printer.serial))
+            XCTAssertEqual(row.job, "Benchy", task)
+            XCTAssertEqual(row.layer, 12, task)
+            if task == "t1" { XCTAssertEqual(row.layerTotal, 29) }
+            XCTAssertEqual(h.notifications.posted.last?.subtitle, "Benchy", task)
+        }
+    }
+
+    func testDetailsSentAheadOfTheNewStateAreKept() throws {
+        let h = ModelHarness(self)
+        let link = try XCTUnwrap(h.add(printer).first)
+        link.answer(Report.running())
+        link.report(["gcode_state": "FINISH", "mc_percent": 100, "layer_num": 29, "mc_remaining_time": 0])
+        link.report(["task_id": "t2", "subtask_name": "Vase", "total_layer_num": 120,
+                     "mc_percent": 0, "mc_remaining_time": 60, "layer_num": 0])
+        link.report(["gcode_state": "RUNNING"])
+        let row = try XCTUnwrap(h.row(printer.serial))
+        XCTAssertEqual(row.job, "Vase")
+        XCTAssertEqual(row.percent, 0)
+        XCTAssertEqual(row.remainingS, 3600)
+        XCTAssertEqual(row.layerTotal, 120)
+        XCTAssertEqual(h.model.historyRows.first?.sawStart, true)
+    }
+
     func testNoEstimateCannotBecomeOneMinute() throws {
         let h = ModelHarness(self)
         let link = try XCTUnwrap(h.add(printer).first)

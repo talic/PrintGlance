@@ -44,14 +44,20 @@ enum BambuPrint {
         let next = PrintState(BambuJSON.stringValue(incoming["gcode_state"]) ?? "")
         let restart = [.finished, .failed, .idle].contains(previous) && next.isTimed
         let changed = jobChanged(dst, incoming)
-        if changed || restart {
-            for key in ["layer_num", "total_layer_num", "mc_percent", "mc_remaining_time", "stg_cur", "print_error"] {
+        // A1 and P1 printers send only what changed, so a cleared value the new print shares
+        // with the last one never comes back. Keep the name, and on a restart the layer total.
+        if changed {
+            dst.removeValue(forKey: "total_layer_num")
+            dst.removeValue(forKey: "gcode_file")
+        }
+        // At 0% (or none) on a restart, the progress is the new print's, sent ahead of its state.
+        if changed || (restart && (BambuJSON.intValue(dst["mc_percent"]) ?? 0) > 0) {
+            for key in ["layer_num", "mc_percent", "mc_remaining_time", "stg_cur"] {
                 dst.removeValue(forKey: key)
             }
         }
-        if changed {
-            dst.removeValue(forKey: "gcode_file")
-            dst.removeValue(forKey: "subtask_name")
+        if changed || restart {
+            dst.removeValue(forKey: "print_error")
         }
         mergeObjects(&dst, incoming)
     }
