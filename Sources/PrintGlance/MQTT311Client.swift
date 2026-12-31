@@ -23,30 +23,22 @@ final class MQTT311Client: MQTTSession, @unchecked Sendable {
     var onMessage: ((String, Data) -> Void)?
 
     private var connection: NWConnection?
-    private var buffer = Data()
+    /// An array lets each read compact the partial packet in place, releasing earlier packets.
+    private var buffer: [UInt8] = []
     private var pingTimer: DispatchSourceTimer?
     private let queue = DispatchQueue(label: "local.PrintGlance.mqtt")
     private let keepAlive: UInt16 = 30
+    /// A PINGREQ goes out at each interval. Silence through the next interval ends the session.
+    private let pingInterval: TimeInterval
     private var packetID: UInt16 = 1
-    /// Bumped on each `connect` / `disconnect` so a cancelled socket cannot
-    /// fail the attempt that replaced it. Written on `queue`, read there and on the main queue, where every
-    /// callback checks it again: a connect or disconnect since means the caller has moved on.
-    private var generation: UInt64 {
-        get {
-            generationLock.lock()
-            defer { generationLock.unlock() }
-            return generationValue
-        }
-        set {
-            generationLock.lock()
-            defer { generationLock.unlock() }
-            generationValue = newValue
-        }
-    }
+    /// Bumped on each `connect` and `disconnect`, on the caller's thread, and when the socket fails, on `queue`.
+    /// Every callback checks it again on the main queue, so one from a socket since replaced or closed is dropped.
     private var generationValue: UInt64 = 0
     private let generationLock = NSLock()
     /// PINGREQ sent and nothing received since. Still set at the next tick means the link is dead.
     private var awaitingPong = false
+    /// The broker's CONNACK came this session. It must come first. Touched on `queue`.
+    private var acknowledged = false
     /// The serial the certificate named when it wasn't the one dialed. Touched on `queue`.
     private var wrongSerial: String?
 
@@ -56,6 +48,18 @@ final class MQTT311Client: MQTTSession, @unchecked Sendable {
     /// The largest packet accepted. A full report is tens of KB; the length field allows 256 MB, which a
     /// device impersonating the printer could use to make the app buffer that much.
     static let maxPacketSize = 4 << 20
+
+    /// `pingInterval` is for tests; a printer gets the default.
+    init(pingInterval: TimeInterval = 20) {
+        self.pingInterval = pingInterval
+    }
+
+    deinit {
+        // Nothing else holds the client, so no block on `queue` is using its state. Queued blocks hold it
+        // weakly and find it gone.
+        pingTimer?.cancel()
+        connection?.cancel()
+    }
 
     /// 1s, 2s, 4s, 8s, 16s, then 30s. `attempt` is 1 after the first drop.
     static func reconnectDelaySeconds(attempt: Int) -> TimeInterval {
@@ -92,11 +96,38 @@ final class MQTT311Client: MQTTSession, @unchecked Sendable {
         }
     }
 
+    /// The current generation. Read on `queue` and the main queue, so it sits behind a lock.
+    var generation: UInt64 {
+        generationLock.lock()
+        defer { generationLock.unlock() }
+        return generationValue
+    }
+
+    /// A new generation for a `connect` or `disconnect`, taken on the caller's thread: a drop already waiting
+    /// on the main queue then finds it has moved on.
+    private func nextGeneration() -> UInt64 {
+        generationLock.lock()
+        defer { generationLock.unlock() }
+        generationValue &+= 1
+        return generationValue
+    }
+
+    /// Moves past `current` if nothing has yet, and returns the new generation. Nil when a `connect` or
+    /// `disconnect` already moved on. One step under the lock, so a `connect` can't land between the check and
+    /// the bump and be undone by it.
+    private func end(_ current: UInt64) -> UInt64? {
+        generationLock.lock()
+        defer { generationLock.unlock() }
+        guard generationValue == current else { return nil }
+        generationValue &+= 1
+        return generationValue
+    }
+
     func connect(host: String, port: UInt16, clientID: String, username: String, password: String, serial: String?) {
+        let gen = nextGeneration()
         queue.async { [weak self] in
-            guard let self else { return }
-            self.generation &+= 1
-            let gen = self.generation
+            // A later `connect` or `disconnect` replaced this one before it started.
+            guard let self, gen == self.generation else { return }
             self.connectOnQueue(
                 host: host, port: port, clientID: clientID, username: username, password: password,
                 serial: serial, generation: gen
@@ -119,7 +150,15 @@ final class MQTT311Client: MQTTSession, @unchecked Sendable {
         connection = nil
         buffer.removeAll()
         awaitingPong = false
+        acknowledged = false
         wrongSerial = nil
+        // An MQTT string holds at most 65,535 bytes. A longer field ends the dial here, before anything is sent.
+        guard let hello = Self.connectPacket(
+            clientID: clientID, username: username, password: password, keepAlive: keepAlive
+        ) else {
+            fail("field too long", generation: generation)
+            return
+        }
         let tls = NWProtocolTLS.Options()
         // ponytail: trusts any certificate that doesn't name another printer (the printer's is signed by Bambu's
         // own CA), so a device on the LAN can impersonate the printer and read the access code. Upgrade: pin the
@@ -150,12 +189,7 @@ final class MQTT311Client: MQTTSession, @unchecked Sendable {
             switch state {
             case .ready:
                 self.receiveLoop(generation: generation)
-                self.send(
-                    Self.connectPacket(
-                        clientID: clientID, username: username, password: password, keepAlive: self.keepAlive
-                    ),
-                    generation: generation
-                )
+                self.send(hello, generation: generation)
             case .failed, .waiting:
                 if let wrong = self.wrongSerial {
                     self.fail("\(Self.wrongSerialReason) \(wrong)", generation: generation)
@@ -178,23 +212,34 @@ final class MQTT311Client: MQTTSession, @unchecked Sendable {
     }
 
     func subscribe(_ topic: String) {
+        let gen = generation
         queue.async { [weak self] in
-            guard let self else { return }
-            self.send(Self.subscribePacket(id: self.nextID(), topic: topic), generation: self.generation)
+            guard let self, gen == self.generation else { return }
+            guard let packet = Self.subscribePacket(id: self.nextID(), topic: topic) else {
+                self.fail("field too long", generation: gen)
+                return
+            }
+            self.send(packet, generation: gen)
         }
     }
 
     func publish(topic: String, payload: Data) {
+        let gen = generation
         queue.async { [weak self] in
-            guard let self else { return }
-            self.send(Self.publishPacket(topic: topic, payload: payload), generation: self.generation)
+            guard let self, gen == self.generation else { return }
+            guard let packet = Self.publishPacket(topic: topic, payload: payload) else {
+                self.fail("field too long", generation: gen)
+                return
+            }
+            self.send(packet, generation: gen)
         }
     }
 
     func disconnect() {
+        let gen = nextGeneration()
         // Strong: a client dropped right after `disconnect()` (the iPhone's one-shot fetch) still closes its socket.
         queue.async { [self] in
-            self.generation &+= 1
+            guard gen == generation else { return }
             self.pingTimer?.cancel()
             self.pingTimer = nil
             self.connection?.cancel()
@@ -204,18 +249,21 @@ final class MQTT311Client: MQTTSession, @unchecked Sendable {
     }
 
     private func fail(_ reason: String?, generation: UInt64) {
-        guard generation == self.generation else { return }
-        self.generation &+= 1
-        let ended = self.generation
+        guard let ended = end(generation) else { return }
         pingTimer?.cancel()
         pingTimer = nil
         connection?.cancel()
         connection = nil
         buffer.removeAll()
+        // A drop that lands after the next connect would fail that attempt instead.
+        deliver(ended) { $0.onDisconnect?(reason) }
+    }
+
+    /// Runs `callback` on the main queue, unless a `connect`, `disconnect`, or failure has moved past `generation`.
+    private func deliver(_ generation: UInt64, _ callback: @escaping @Sendable (MQTT311Client) -> Void) {
         DispatchQueue.main.async { [weak self] in
-            // A drop that lands after the next connect would fail that attempt instead.
-            guard let self, ended == self.generation else { return }
-            self.onDisconnect?(reason)
+            guard let self, generation == self.generation else { return }
+            callback(self)
         }
     }
 
@@ -239,50 +287,70 @@ final class MQTT311Client: MQTTSession, @unchecked Sendable {
                 return
             }
             if let data, !data.isEmpty {
-                self.buffer.append(data)
+                self.buffer.append(contentsOf: data)
                 self.drain(generation: generation)
             }
             if isComplete {
                 self.fail("closed", generation: generation)
                 return
             }
-            self.receiveLoop(generation: generation)
+            if generation == self.generation { self.receiveLoop(generation: generation) }
         }
     }
 
     private func drain(generation: UInt64) {
-        while buffer.count >= 2 {
-            let header = [UInt8](buffer.prefix(5))
-            guard let (len, size) = Self.decodeRemainingLength(header, start: 1) else {
-                // Five bytes hold the longest valid header; anything still undecoded is garbage.
-                if header.count == 5 { fail("malformed packet", generation: generation) }
-                return
-            }
-            let total = 1 + size + len
-            guard total <= Self.maxPacketSize else {
-                fail("packet too large", generation: generation)
-                return
-            }
-            guard buffer.count >= total else { return }
-            let packet = [UInt8](buffer.prefix(total))
-            buffer.removeFirst(total)
+        let (packets, failure) = Self.takePackets(from: &buffer)
+        for packet in packets {
+            // A packet before this one ended the session (a refused CONNACK, say).
+            guard generation == self.generation else { return }
             handle(packet, generation: generation)
         }
+        if let failure { fail(failure, generation: generation) }
+    }
+
+    /// Takes the whole packets off the front of `buffer`, oldest first, and leaves a partial one for the next
+    /// read. What it takes is removed in place, so `buffer` never holds more than a partial packet and one read.
+    /// `failure` says why the bytes can't be read on: a length no header can hold, or a packet over
+    /// `maxPacketSize`, refused before its body is buffered.
+    static func takePackets(from buffer: inout [UInt8]) -> (packets: [[UInt8]], failure: String?) {
+        var packets: [[UInt8]] = []
+        var start = 0
+        defer { buffer.removeSubrange(0 ..< start) }
+        while buffer.count - start >= 2 {
+            guard let (len, size) = decodeRemainingLength(buffer, start: start + 1) else {
+                // Five bytes hold the longest valid header; anything still undecoded is garbage.
+                return (packets, buffer.count - start >= 5 ? "malformed packet" : nil)
+            }
+            let total = 1 + size + len
+            guard total <= maxPacketSize else { return (packets, "packet too large") }
+            guard buffer.count - start >= total else { break }
+            packets.append(Array(buffer[start ..< start + total]))
+            start += total
+        }
+        return (packets, nil)
     }
 
     private func handle(_ packet: [UInt8], generation: UInt64) {
         awaitingPong = false
         guard let first = packet.first else { return }
         let type = first >> 4
+        // A report before CONNACK must never count as a successful connection.
+        guard acknowledged || type == 2 else {
+            fail("no CONNACK", generation: generation)
+            return
+        }
         switch type {
         case 2: // CONNACK
-            let code = packet.count >= 4 ? packet[3] : 1
+            // Clean session requires a zero session-present flag. MQTT 3.1.1 defines codes 0 through 5.
+            guard !acknowledged, packet.count == 4, first == 0x20, packet[1] == 2, packet[2] == 0, packet[3] <= 5 else {
+                fail("malformed CONNACK", generation: generation)
+                return
+            }
+            acknowledged = true
+            let code = packet[3]
             if code == 0 {
                 startPing(generation: generation)
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, generation == self.generation else { return }
-                    self.onConnect?()
-                }
+                deliver(generation) { $0.onConnect?() }
             } else {
                 fail("MQTT CONNACK \(code)", generation: generation)
             }
@@ -297,7 +365,7 @@ final class MQTT311Client: MQTTSession, @unchecked Sendable {
 
     private func parsePublish(_ packet: [UInt8], generation: UInt64) {
         guard let first = packet.first,
-              let (len, size) = Self.decodeRemainingLength(packet, start: 1) else { return }
+              let (_, size) = Self.decodeRemainingLength(packet, start: 1) else { return }
         let qos = (first >> 1) & 0x03
         var i = 1 + size
         guard i + 2 <= packet.count else { return }
@@ -307,19 +375,16 @@ final class MQTT311Client: MQTTSession, @unchecked Sendable {
         let topic = String(bytes: packet[i ..< (i + tlen)], encoding: .utf8) ?? ""
         i += tlen
         if qos > 0 { i += 2 }
-        let payload = i <= packet.count ? Data(packet[i...]) : Data()
-        _ = len
-        DispatchQueue.main.async { [weak self] in
-            guard let self, generation == self.generation else { return }
-            self.onMessage?(topic, payload)
-        }
+        guard qos < 3, i <= packet.count else { return }
+        let payload = Data(packet[i...])
+        deliver(generation) { $0.onMessage?(topic, payload) }
     }
 
     private func startPing(generation: UInt64) {
         pingTimer?.cancel()
         awaitingPong = false
         let t = DispatchSource.makeTimerSource(queue: queue)
-        t.schedule(deadline: .now() + 20, repeating: 20)
+        t.schedule(deadline: .now() + pingInterval, repeating: pingInterval)
         t.setEventHandler { [weak self] in
             guard let self, generation == self.generation else { return }
             if self.awaitingPong {
@@ -362,31 +427,41 @@ final class MQTT311Client: MQTTSession, @unchecked Sendable {
         return out
     }
 
-    static func mqttString(_ s: String) -> Data {
+    /// The longest string MQTT can carry: its length goes in two bytes.
+    static let maxStringBytes = 0xFFFF
+
+    /// `s` with its two-byte length in front, or nil when it is over `maxStringBytes`.
+    static func mqttString(_ s: String) -> Data? {
+        guard s.utf8.count <= maxStringBytes else { return nil }
         let utf = Data(s.utf8)
         var d = Data([UInt8(utf.count >> 8), UInt8(utf.count & 0xFF)])
         d.append(utf)
         return d
     }
 
-    static func connectPacket(clientID: String, username: String, password: String, keepAlive: UInt16) -> Data {
-        var vh = Data()
-        vh.append(mqttString("MQTT"))
+    /// Nil when a field is too long for MQTT.
+    static func connectPacket(clientID: String, username: String, password: String, keepAlive: UInt16) -> Data? {
+        guard let protocolName = mqttString("MQTT"), let id = mqttString(clientID), let user = mqttString(username),
+              let pass = mqttString(password)
+        else { return nil }
+        var vh = protocolName
         vh.append(contentsOf: [UInt8(4), UInt8(0xC2)])
         vh.append(UInt8(keepAlive >> 8))
         vh.append(UInt8(keepAlive & 0xFF))
-        vh.append(mqttString(clientID))
-        vh.append(mqttString(username))
-        vh.append(mqttString(password))
+        vh.append(id)
+        vh.append(user)
+        vh.append(pass)
         var pkt = Data([0x10])
         pkt.append(encodeRemainingLength(vh.count))
         pkt.append(vh)
         return pkt
     }
 
-    static func subscribePacket(id: UInt16, topic: String) -> Data {
+    /// Nil when the topic is too long for MQTT.
+    static func subscribePacket(id: UInt16, topic: String) -> Data? {
+        guard let name = mqttString(topic) else { return nil }
         var vh = Data([UInt8(id >> 8), UInt8(id & 0xFF)])
-        vh.append(mqttString(topic))
+        vh.append(name)
         vh.append(UInt8(0))
         var pkt = Data([0x82])
         pkt.append(encodeRemainingLength(vh.count))
@@ -394,8 +469,9 @@ final class MQTT311Client: MQTTSession, @unchecked Sendable {
         return pkt
     }
 
-    static func publishPacket(topic: String, payload: Data) -> Data {
-        var vh = mqttString(topic)
+    /// Nil when the topic is too long for MQTT.
+    static func publishPacket(topic: String, payload: Data) -> Data? {
+        guard var vh = mqttString(topic) else { return nil }
         vh.append(payload)
         var pkt = Data([0x30])
         pkt.append(encodeRemainingLength(vh.count))

@@ -7,7 +7,7 @@ final class PrinterDiscoveryTests: XCTestCase {
         NOTIFY * HTTP/1.1\r
         HOST: 239.255.255.250:1990\r
         SERVER: UPnP/1.0\r
-        LOCATION: 192.0.2.10\r
+        LOCATION: 192.168.1.10\r
         NT: urn:bambulab-com:device:3dprinter:1\r
         NTS: ssdp:alive\r
         USN: 01P00A123456789\r
@@ -17,33 +17,47 @@ final class PrinterDiscoveryTests: XCTestCase {
         DevConnect.bambu.com: lan\r
         AccessCode: must-not-fill\r
         """
-        let hit = try XCTUnwrap(PrinterDiscovery.parse(notify))
-        XCTAssertEqual(hit.ip, "192.0.2.10")
+        let hit = try XCTUnwrap(PrinterDiscovery.parse(notify, from: "192.168.1.10"))
+        XCTAssertEqual(hit.ip, "192.168.1.10")
         XCTAssertEqual(hit.serial, "01P00A123456789")
         XCTAssertEqual(hit.name, "Studio P1S")
         XCTAssertEqual(hit.model, "C12")
 
         let reply = """
         HTTP/1.1 200 OK\r
-        Location: http://192.0.2.20/\r
+        Location: http://192.168.1.20/\r
         ST: urn:bambulab-com:device:3dprinter:1\r
         USN: uuid:ABC123XYZ\r
         DevName.bambu.com: X1C\r
         """
-        let http = try XCTUnwrap(PrinterDiscovery.parse(reply))
-        XCTAssertEqual(http.ip, "192.0.2.20")
+        let http = try XCTUnwrap(PrinterDiscovery.parse(reply, from: "192.168.1.20"))
+        XCTAssertEqual(http.ip, "192.168.1.20")
         XCTAssertEqual(http.serial, "ABC123XYZ")
         XCTAssertEqual(http.name, "X1C")
 
         let tv = """
         NOTIFY * HTTP/1.1\r
-        LOCATION: http://192.0.2.30:8008/ssdp/device-desc.xml\r
+        LOCATION: http://192.168.1.30:8008/ssdp/device-desc.xml\r
         NT: urn:dial-multiscreen-org:service:dial:1\r
         USN: uuid:deadbeef\r
         """
-        XCTAssertNil(PrinterDiscovery.parse(tv))
-        XCTAssertNil(PrinterDiscovery.parse("garbage"))
-        XCTAssertNil(PrinterDiscovery.parse(""))
+        XCTAssertNil(PrinterDiscovery.parse(tv, from: "192.168.1.30"))
+        XCTAssertNil(PrinterDiscovery.parse("garbage", from: "192.168.1.30"))
+        XCTAssertNil(PrinterDiscovery.parse("", from: "192.168.1.30"))
+    }
+
+    func testLocationMustMatchTheSenderOnTheLAN() {
+        func reply(_ ip: String) -> String {
+            "HTTP/1.1 200 OK\r\nLocation: http://\(ip):80/desc.xml\r\nST: urn:bambulab-com:device:3dprinter:1\r\nUSN: example\r\n"
+        }
+        for ip in ["10.2.3.4", "172.16.0.5", "172.31.90.1", "192.168.0.25", "100.64.0.1", "100.127.0.1", "169.254.10.9"] {
+            XCTAssertEqual(PrinterDiscovery.parse(reply(ip), from: ip)?.ip, ip)
+            XCTAssertNil(PrinterDiscovery.parse(reply(ip), from: "192.168.0.50"))
+        }
+        for ip in ["172.15.0.1", "172.32.0.1", "100.63.0.1", "100.128.0.1", "192.0.2.30", "127.0.0.1",
+                   "224.0.0.1", "255.255.255.255", "0.0.0.0", "printer.local", "192.168.0.9.invalid", "10..0.1"] {
+            XCTAssertNil(PrinterDiscovery.parse(reply(ip), from: ip))
+        }
     }
 
     func testIpChangesMatchesSerialAndSkipsSameAddress() {

@@ -197,15 +197,15 @@ final class SecurityTests: XCTestCase {
 
     func testDiscoveryRepliesCantPointAtNonPrinterAddresses() {
         func reply(_ location: String, _ extra: String = "NT: urn:bambulab-com:device:3dprinter:1") -> PrinterDiscovery.Hit? {
-            PrinterDiscovery.parse("HTTP/1.1 200 OK\r\nLocation: \(location)\r\n\(extra)\r\nUSN: 01P00A411800456\r\n\r\n")
+            PrinterDiscovery.parse("HTTP/1.1 200 OK\r\nLocation: \(location)\r\n\(extra)\r\nUSN: 01P00A411800456\r\n\r\n", from: "192.168.1.30")
         }
-        XCTAssertEqual(reply("192.0.2.30")?.ip, "192.0.2.30")
-        XCTAssertEqual(reply("http://192.0.2.30:80/desc.xml")?.ip, "192.0.2.30")
+        XCTAssertEqual(reply("192.168.1.30")?.ip, "192.168.1.30")
+        XCTAssertEqual(reply("http://192.168.1.30:80/desc.xml")?.ip, "192.168.1.30")
         for hostile in ["239.255.255.250", "255.255.255.255", "0.0.0.0", "printer.local", "evil.example", "256.1.1.1",
-                        "[fe80::1]", "192.0.2", "192.0.2.1.5", "", "http://evil.example/192.0.2.30"] {
+                        "[fe80::1]", "192.0.2", "192.168.1.1.5", "", "http://evil.example/192.168.1.30"] {
             XCTAssertNil(reply(hostile), hostile)
         }
-        XCTAssertNil(reply("192.0.2.30", "NT: upnp:rootdevice"), "not a Bambu reply")
+        XCTAssertNil(reply("192.168.1.30", "NT: upnp:rootdevice"), "not a Bambu reply")
     }
 
     func testRandomDiscoveryPacketsNeverCrash() {
@@ -215,7 +215,7 @@ final class SecurityTests: XCTestCase {
             let lines = (0..<rng.pick([0, 1, 3, 8])).map { _ in
                 "\(rng.pick(keys)):\(rng.pick([" ", ""]))\(Fuzz.string(&rng))"
             }
-            _ = PrinterDiscovery.parse(lines.joined(separator: rng.pick(["\r\n", "\n", "\r"])))
+            _ = PrinterDiscovery.parse(lines.joined(separator: rng.pick(["\r\n", "\n", "\r"])), from: "192.168.1.30")
         }
     }
 }

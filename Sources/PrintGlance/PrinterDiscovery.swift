@@ -40,7 +40,10 @@ enum PrinterDiscovery {
         "O1S": "H2S",
     ]
 
-    static func parse(_ packet: String) -> Hit? {
+    /// A Bambu reply that came from `source`, the address the packet was sent from. Its `Location` must be that
+    /// same address, on a home or office network (`isLANAddress`): anything else on the Wi-Fi could otherwise
+    /// point rediscovery, and the access code, at another host.
+    static func parse(_ packet: String, from source: String) -> Hit? {
         var location = ""
         var usn = ""
         var name = ""
@@ -62,7 +65,7 @@ enum PrinterDiscovery {
             default: break
             }
         }
-        guard let ip = host(fromLocation: location) else { return nil }
+        guard let ip = host(fromLocation: location), ip == source, isLANAddress(ip) else { return nil }
         let bambu = nt.localizedCaseInsensitiveContains("bambulab")
             || st.localizedCaseInsensitiveContains("bambulab")
             || !name.isEmpty
@@ -118,19 +121,19 @@ enum PrinterDiscovery {
         let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !s.isEmpty else { return nil }
         if let url = URL(string: s), let host = url.host, !host.isEmpty {
-            return Self.isPrinterAddress(host) ? host : nil
+            return host
         }
-        let host = s.split(separator: "/").first.map(String.init) ?? s
-        return Self.isPrinterAddress(host) ? host : nil
+        return s.split(separator: "/").first.map(String.init) ?? s
     }
 
-    private static func isPrinterAddress(_ host: String) -> Bool {
-        let parts = host.split(separator: ".")
-        guard parts.count == 4, parts.allSatisfy({ UInt8($0) != nil }) else { return false }
-        if host.hasPrefix("239.") || host == "255.255.255.255" || host == "0.0.0.0" {
-            return false
-        }
-        return true
+    /// An IPv4 address on a private network (10/8, 172.16/12, 192.168/16), link-local (169.254/16), or behind
+    /// carrier-grade NAT (100.64/10), where a printer on the Wi-Fi gets its address. Not loopback, multicast, or
+    /// broadcast, and nothing on the internet.
+    static func isLANAddress(_ ip: String) -> Bool {
+        var address = in_addr()
+        guard !ip.utf8.contains(0), inet_pton(AF_INET, ip, &address) == 1 else { return false }
+        let n = UInt32(bigEndian: address.s_addr)
+        return n >> 24 == 10 || n >> 20 == 0xAC1 || n >> 16 == 0xC0A8 || n >> 16 == 0xA9FE || n >> 22 == 0x191
     }
 
     private static func serial(fromUSN raw: String) -> String {
@@ -160,11 +163,18 @@ enum PrinterDiscovery {
             let src = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
             src.setEventHandler {
                 var buf = [UInt8](repeating: 0, count: 4096)
-                let n = recv(fd, &buf, buf.count, 0)
-                guard n > 0 else { return }
+                var from = sockaddr_in()
+                var fromLength = socklen_t(MemoryLayout<sockaddr_in>.size)
+                let n = withUnsafeMutablePointer(to: &from) { ptr in
+                    ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                        recvfrom(fd, &buf, buf.count, 0, $0, &fromLength)
+                    }
+                }
+                guard n > 0, from.sin_family == sa_family_t(AF_INET) else { return }
+                let source = dotted(UInt32(bigEndian: from.sin_addr.s_addr))
                 let text = String(bytes: buf[0..<n], encoding: .utf8)
                     ?? String(bytes: buf[0..<n], encoding: .ascii)
-                guard let text, let hit = parse(text) else { return }
+                guard let text, let hit = parse(text, from: source) else { return }
                 lock.lock()
                 hits[hit.id] = hit
                 lock.unlock()
@@ -182,6 +192,10 @@ enum PrinterDiscovery {
         }
         lock.unlock()
         return result
+    }
+
+    private static func dotted(_ n: UInt32) -> String {
+        [24, 16, 8, 0].map { String((n >> UInt32($0)) & 0xFF) }.joined(separator: ".")
     }
 
     private static func udpSocket(port: UInt16) -> Int32? {

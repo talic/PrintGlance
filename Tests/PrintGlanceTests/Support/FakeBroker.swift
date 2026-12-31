@@ -14,6 +14,7 @@ final class FakeBroker: @unchecked Sendable {
     private var connection: NWConnection?
     private var inbox = Data()
     private var received: [[UInt8]] = []
+    private var pings = true
 
     /// CONNACK return code sent for CONNECT; nil sends nothing (a printer that never answers).
     /// `commonName` names the certificate; a real printer's is its serial.
@@ -26,9 +27,35 @@ final class FakeBroker: @unchecked Sendable {
         listener.newConnectionHandler = { [weak self] conn in self?.accept(conn, connack: connack) }
         listener.start(queue: queue)
         guard ready.wait(timeout: .now() + 5) == .success, let port = listener.port?.rawValue else {
-            throw XCTSkip("Loopback listener did not start")
+            throw Self.unavailable("Loopback listener did not start")
         }
         self.port = port
+    }
+
+    /// A machine that can't run the harness (no openssl, an older macOS) skips the wire tests. CI sets
+    /// `PG_REQUIRE_HARNESS=1`, where that fails instead, so a broken runner can't pass by skipping them.
+    private static func unavailable(_ why: String) -> Error {
+        guard ProcessInfo.processInfo.environment["PG_REQUIRE_HARNESS"] == "1" else { return XCTSkip(why) }
+        return HarnessUnavailable(reason: why)
+    }
+
+    private struct HarnessUnavailable: Error, CustomStringConvertible {
+        let reason: String
+        var description: String { "\(reason), and PG_REQUIRE_HARNESS=1 forbids skipping" }
+    }
+
+    /// PINGRESP for each PINGREQ, like a printer. False stops answering, like a printer that hung.
+    var answersPings: Bool {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return pings
+        }
+        set {
+            lock.lock()
+            defer { lock.unlock() }
+            pings = newValue
+        }
     }
 
     deinit {
@@ -93,6 +120,9 @@ final class FakeBroker: @unchecked Sendable {
                 if packet.first == 0x10, let code = connack {
                     conn.send(content: Data([0x20, 0x02, 0x00, code]), completion: .idempotent)
                 }
+                if packet.first == 0xC0, self.answersPings {
+                    conn.send(content: Data([0xD0, 0x00]), completion: .idempotent)
+                }
             }
             if !done { self.receive(conn, connack: connack) }
         }
@@ -110,7 +140,7 @@ final class FakeBroker: @unchecked Sendable {
     // MARK: - Packets a printer sends
 
     static func publish(topic: String, payload: [UInt8], qos: UInt8 = 0, packetID: UInt16 = 7) -> [UInt8] {
-        var body = [UInt8](MQTT311Client.mqttString(topic))
+        var body = [UInt8](MQTT311Client.mqttString(topic)!)
         if qos > 0 { body += [UInt8(packetID >> 8), UInt8(packetID & 0xFF)] }
         body += payload
         return [0x30 | (qos << 1)] + [UInt8](MQTT311Client.encodeRemainingLength(body.count)) + body
@@ -131,9 +161,9 @@ final class FakeBroker: @unchecked Sendable {
         cacheLock.lock()
         defer { cacheLock.unlock() }
         if let identity = cached[commonName] { return identity }
-        guard #available(macOS 15, *) else { throw XCTSkip("In-memory PKCS#12 import needs macOS 15") }
+        guard #available(macOS 15, *) else { throw unavailable("In-memory PKCS#12 import needs macOS 15") }
         let openssl = URL(fileURLWithPath: "/usr/bin/openssl")
-        guard FileManager.default.isExecutableFile(atPath: openssl.path) else { throw XCTSkip("No /usr/bin/openssl") }
+        guard FileManager.default.isExecutableFile(atPath: openssl.path) else { throw unavailable("No /usr/bin/openssl") }
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("pg-broker-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -149,7 +179,7 @@ final class FakeBroker: @unchecked Sendable {
             p.standardError = FileHandle.nullDevice
             try p.run()
             p.waitUntilExit()
-            guard p.terminationStatus == 0 else { throw XCTSkip("openssl \(args[0]) failed") }
+            guard p.terminationStatus == 0 else { throw unavailable("openssl \(args[0]) failed") }
         }
         let p12 = try Data(contentsOf: dir.appendingPathComponent("id.p12"))
         var items: CFArray?
@@ -158,7 +188,7 @@ final class FakeBroker: @unchecked Sendable {
               let first = (items as? [[String: Any]])?.first,
               let value = first[kSecImportItemIdentity as String],
               let identity = sec_identity_create(value as! SecIdentity)
-        else { throw XCTSkip("Could not import the test identity") }
+        else { throw unavailable("Could not import the test identity") }
         cached[commonName] = identity
         return identity
     }

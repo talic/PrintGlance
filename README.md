@@ -73,7 +73,7 @@ The **Add Printer** window opens the first time you open PrintGlance, and whenev
 
 PrintGlance waits for the printer to answer. When the window shows **Connected**, the printer is set up. After your first printer, the window says PrintGlance is in your menu bar and offers **Open at login**, which starts turned on. Click **Done**. When macOS asks to send notifications, click **Allow**.
 
-If your printer is not in the list, click **Search Again**. If it still does not appear, click **Printer not listed?** under the list, then type the IP address and serial number from the printer.
+If your printer is not in the list, click **Search Again**. Automatic discovery only lists printers that reply from the same local IPv4 address they report. Networks that forward replies or use public addresses may hide your printer. If it still does not appear, click **Printer not listed?** under the list, then type the IP address and serial number from the printer.
 
 If the printer does not connect, the window says why, such as **The access code was rejected.** Fix the entry and click **Try Again**. To leave without adding the printer, click **Cancel**.
 

@@ -89,6 +89,15 @@ final class ShippingTests: XCTestCase {
         XCTAssertTrue(GlanceCopy.phoneTooMany().message.hasPrefix("PrintGlance watches up to four printers."))
     }
 
+    func testAutomaticDiscoveryUsesTheReportedLocalAddress() throws {
+        try readme(contains: "Automatic discovery only lists printers that reply from the same local IPv4 address they report.")
+        try readme(contains: "click **Printer not listed?** under the list")
+        let reply = "Location: 192.168.1.8\r\nDevName.bambu.com: Printer\r\n"
+        XCTAssertNotNil(PrinterDiscovery.parse(reply, from: "192.168.1.8"))
+        XCTAssertNil(PrinterDiscovery.parse(reply, from: "192.168.1.9"))
+        XCTAssertFalse(PrinterDiscovery.isLANAddress("192.0.2.8"))
+    }
+
     func testSupportedModelsAreOnesTheSearchNames() throws {
         try readme(contains: "such as the A1, P1, P2S, X1, H2, and X2D.")
         // One model code from each family named in the README.
