@@ -21,7 +21,7 @@ final class PrintTimingTests: XCTestCase {
         link.report(["mc_remaining_time": 1])
         XCTAssertTrue(h.notifications.posted.isEmpty)
         link.report(["mc_remaining_time": 85, "mc_percent": 3, "layer_num": 2])
-        XCTAssertEqual(h.notifications.posted.map(\.fireIn), [75 * 60])
+        XCTAssertEqual(h.notifications.posted.map(\.fireIn), [4500])
         link.report(["mc_percent": 94, "mc_remaining_time": 6])
         link.report(["mc_percent": 95, "mc_remaining_time": 5])
         XCTAssertEqual(h.notifications.posted.map(\.fireIn), [4500, nil])
