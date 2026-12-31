@@ -42,7 +42,10 @@ struct QuietHours: Hashable, Sendable {
 
 enum ComingOffPhase: String, Equatable {
     case scheduled
-    case done
+    case done       // Delivered or skipped when due.
+    case ended      // The next print may reuse this ID.
+    case quiet      // Forecast inside Quiet Hours, still subject to change.
+    case shortPrint // Started within the lead time.
 }
 
 struct ComingOffAction: Equatable {
@@ -163,9 +166,16 @@ struct ComingOff: Equatable {
 
         var cancelIds: [String] = []
         for existing in Array(phase.keys) where existing.hasPrefix("\(serial)|") && existing != key {
-            let jobId = String(existing.dropFirst(serial.count + 1))
-            if phase[existing] == .scheduled {
-                cancelIds.append(Self.notificationId(serial: serial, jobId: jobId))
+            // Another printer can report first on relaunch. A placeholder Offline
+            // row can withdraw a pending timer but must not forget a delivered one.
+            let previous = String(existing.dropFirst(serial.count + 1))
+            let pending = phase[existing] == .scheduled && !wentOut(existing, now: now)
+            if state == .offline && !pending { continue }
+            if pending {
+                cancelIds.append(Self.notificationId(serial: serial, jobId: previous))
+            } else if previous.isEmpty && state.isTimed && phase[key] == nil {
+                // An ID arriving late belongs to the print we were already watching.
+                phase[key] = wentOut(existing, now: now) ? .done : phase[existing]
             }
             phase[existing] = nil
             scheduledFireAt[existing] = nil
@@ -182,12 +192,16 @@ struct ComingOff: Equatable {
                 now: now,
                 calendar: calendar
             )
-        case .paused, .offline:
-            action = pauseOrOffline(key: key, id: id, now: now)
         case .finished, .idle, .failed:
             action = complete(key: key, id: id)
+        case .starting:
+            action = pauseOrOffline(key: key, id: id, now: now)
+            if prefs.comingOff, phase[key] == nil || phase[key] == .ended,
+               let seconds = printer.positiveTimeLeft, seconds <= prefs.comingOffLead * 60 {
+                phase[key] = .shortPrint
+            }
         default:
-            action = nil
+            action = pauseOrOffline(key: key, id: id, now: now)
         }
 
         if cancelIds.isEmpty {
@@ -215,21 +229,47 @@ struct ComingOff: Equatable {
         now: Date,
         calendar: Calendar
     ) -> ComingOffAction? {
-        guard prefs.comingOff, let remainingS = printer.remainingS else { return nil }
-        if phase[key] == .done { return nil }
-
+        if phase[key] == .ended { phase[key] = nil }
+        guard prefs.comingOff, let remainingS = printer.positiveTimeLeft else {
+            return pauseOrOffline(key: key, id: id, now: now)
+        }
         let fireInS = max(0, remainingS - prefs.comingOffLead * 60)
-        if let quiet = prefs.quietWindow, quiet.contains(now.addingTimeInterval(TimeInterval(fireInS)), calendar: calendar) {
+        let sent = phase[key] == .done || wentOut(key, now: now)
+        if sent && fireInS <= Self.againS {
             phase[key] = .done
             scheduledFireAt[key] = nil
-            return ComingOffAction.cancelOnly(id)
+            return nil
+        }
+
+        // RUNNING can precede the first layer. A print that begins inside the
+        // selected lead time gets a useful reminder halfway through instead.
+        let underway = printer.percent.map { $0 > 1 } ?? ((printer.layer ?? 0) > 1)
+        if !underway || printer.layer == 0 {
+            let cancel = pauseOrOffline(key: key, id: id, now: now)
+            if !sent && fireInS == 0 { phase[key] = .shortPrint }
+            return cancel
+        }
+        if phase[key] == .shortPrint, fireInS == 0 {
+            if let percent = printer.percent {
+                if percent < 50 { return nil }
+            } else if let layer = printer.layer, let total = printer.layerTotal, total > 0, layer < total - layer {
+                return nil
+            }
+        }
+
+        if let quiet = prefs.quietWindow, quiet.contains(now.addingTimeInterval(TimeInterval(fireInS)), calendar: calendar) {
+            // A forecast can move out of Quiet Hours. Only skip for good once due.
+            let wasQuiet = phase[key] == .quiet
+            phase[key] = fireInS == 0 ? .done : .quiet
+            scheduledFireAt[key] = nil
+            return wasQuiet ? nil : ComingOffAction.cancelOnly(id)
         }
 
         let name = printer.name.isEmpty ? "Printer" : printer.name
         let title = "\(name) finishing soon"
         let subtitle = printer.job ?? ""
         // Already inside the lead time: say what is actually left.
-        let minutes = fireInS > 0 ? prefs.comingOffLead : max(1, (remainingS + 59) / 60)
+        let minutes = fireInS > 0 ? prefs.comingOffLead : (remainingS + 59) / 60
         let body = "About \(minutes) \(minutes == 1 ? "minute" : "minutes") left."
 
         // Compared as a date: the delay shrinks with the clock, the fire time doesn't. The printer
@@ -237,13 +277,10 @@ struct ComingOff: Equatable {
         // least 5 minutes from the next, so changing it moves the date past `jumpS` too.
         let fireAt = Self.seconds(now) + fireInS
         let pending = phase[key] == .scheduled ? scheduledFireAt[key] : nil
-        let wentOut = self.wentOut(key, now: now)
 
         if fireInS == 0 {
             phase[key] = .done
             scheduledFireAt[key] = nil
-            // It came: no second one.
-            if wentOut { return nil }
             // It hasn't come. One on its way would come late and say too much is left (the time
             // left dropped, or the printer's minutes ran fast), so this one comes now in its place.
             return ComingOffAction(
@@ -257,12 +294,7 @@ struct ComingOff: Equatable {
             )
         }
 
-        if wentOut {
-            // It came, and the printer still says more than the lead time: its minutes ran slow, or
-            // it paused. Only a print now far from the lead time gets it again. It stays scheduled,
-            // with its past time, so each report asks again.
-            if fireInS <= Self.againS { return nil }
-        } else if let pending, abs(pending - fireAt) <= Self.jumpS {
+        if let pending, abs(pending - fireAt) <= Self.jumpS {
             return nil
         }
         phase[key] = .scheduled
@@ -298,12 +330,11 @@ struct ComingOff: Equatable {
         Int(date.timeIntervalSince1970.rounded())
     }
 
-    /// A job never seen printing has no notice to cancel, and is not marked done: the printer
-    /// names the next job while it still says Finished (2026-11-10), and done would silence that
-    /// job's notice for the whole print.
+    /// An observed end is distinct from a delivered reminder. A reprint can
+    /// reuse the ID, and a printer can name its next job while still Finished.
     private mutating func complete(key: String, id: String) -> ComingOffAction? {
         guard let had = phase[key] else { return nil }
-        phase[key] = .done
+        phase[key] = .ended
         scheduledFireAt[key] = nil
         return had == .scheduled ? ComingOffAction.cancelOnly(id) : nil
     }

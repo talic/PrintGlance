@@ -38,10 +38,26 @@ enum BambuPrint {
 
     static func merge(_ dst: inout [String: Any], incoming: [String: Any]) {
         guard !incoming.isEmpty else { return }
-        if jobChanged(dst, incoming) {
-            dst.removeValue(forKey: "layer_num")
+        // Task, state, progress and time can arrive in separate deltas. A local reprint
+        // may even have the same (or no) task ID. Never borrow the previous job's clock.
+        let previous = PrintState(BambuJSON.stringValue(dst["gcode_state"]) ?? "")
+        let next = PrintState(BambuJSON.stringValue(incoming["gcode_state"]) ?? "")
+        let restart = [.finished, .failed, .idle].contains(previous) && next.isTimed
+        let changed = jobChanged(dst, incoming)
+        // A1 and P1 printers send only what changed, so a cleared value the new print shares
+        // with the last one never comes back. Keep the name, and on a restart the layer total.
+        if changed {
             dst.removeValue(forKey: "total_layer_num")
             dst.removeValue(forKey: "gcode_file")
+        }
+        // At 0% (or none) on a restart, the progress is the new print's, sent ahead of its state.
+        if changed || (restart && (BambuJSON.intValue(dst["mc_percent"]) ?? 0) > 0) {
+            for key in ["layer_num", "mc_percent", "mc_remaining_time", "stg_cur"] {
+                dst.removeValue(forKey: key)
+            }
+        }
+        if changed || restart {
+            dst.removeValue(forKey: "print_error")
         }
         mergeObjects(&dst, incoming)
     }
@@ -430,8 +446,12 @@ enum BambuPrint {
         var percent = BambuJSON.intValue(printObj["mc_percent"])
         if let p = percent { percent = min(100, max(0, p)) }
         var remainingS: Int?
-        if let minutes = BambuJSON.intValue(printObj["mc_remaining_time"]) {
-            remainingS = min(max(minutes, 0), 43_200) * 60
+        // JSON booleans also bridge to Int. Neither they nor a negative sentinel
+        // are a countdown. Keep a genuine zero for the learned unloading time.
+        if let rawMinutes = printObj["mc_remaining_time"],
+           CFGetTypeID(rawMinutes as CFTypeRef) != CFBooleanGetTypeID(),
+           let minutes = BambuJSON.intValue(rawMinutes), minutes >= 0 {
+            remainingS = min(minutes, 43_200) * 60
         }
         var layer: Int?
         var layerTotal: Int?

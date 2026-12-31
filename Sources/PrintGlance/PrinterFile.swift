@@ -91,7 +91,7 @@ struct PrinterFile: Codable, Equatable, Sendable {
                 jobId: row.jobId,
                 percent: row.percent,
                 remainingS: row.remainingS,
-                finishAt: timed ? row.remainingS.map { minute(now.addingTimeInterval(TimeInterval($0))) } : nil,
+                finishAt: timed ? row.positiveTimeLeft.map { minute(now.addingTimeInterval(TimeInterval($0))) } : nil,
                 startedAt: logged?.seenStartAt,
                 endedAt: state == .finished || state == .failed ? logged?.endedAt : nil,
                 reason: GlanceContent.errorReason(row),

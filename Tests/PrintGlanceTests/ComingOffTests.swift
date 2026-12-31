@@ -142,7 +142,7 @@ final class ComingOffTests: XCTestCase {
         }
         XCTAssertEqual(actions.map(\.interval), [3000], "one schedule, and nothing again when it fires")
         XCTAssertEqual(actions.first?.body, "About 10 minutes left.")
-        XCTAssertEqual(c.phase["x2d|t1"], .done)
+        XCTAssertEqual(c.phase["x2d|t1"], .ended)
     }
 
     /// Time left grows by 5 minutes halfway: the notice moves once. A 2-minute wobble doesn't move it.
@@ -256,7 +256,7 @@ final class ComingOffTests: XCTestCase {
             prefs: .default
         )
         XCTAssertEqual(done?.cancelIds, ["pg.comingoff.x2d.t1"])
-        XCTAssertEqual(c.phase["x2d|t1"], .done)
+        XCTAssertEqual(c.phase["x2d|t1"], .ended)
         XCTAssertNil(
             c.consider(
                 printer: printer("FINISH", remainingS: 0, jobId: "t1"),
@@ -298,7 +298,7 @@ final class ComingOffTests: XCTestCase {
             printer: printer("FAILED", remainingS: 1000, jobId: "t1"),
             prefs: .default
         )
-        XCTAssertEqual(c.phase["x2d|t1"], .done)
+        XCTAssertEqual(c.phase["x2d|t1"], .ended)
         var d = ComingOff()
         _ = d.consider(
             printer: printer("RUNNING", remainingS: 3600, jobId: "t2"),
@@ -308,7 +308,7 @@ final class ComingOffTests: XCTestCase {
             printer: printer("IDLE", remainingS: 0, jobId: "t2"),
             prefs: .default
         )
-        XCTAssertEqual(d.phase["x2d|t2"], .done)
+        XCTAssertEqual(d.phase["x2d|t2"], .ended)
     }
 
     func testJobChangeCancelsOld() {
@@ -335,7 +335,7 @@ final class ComingOffTests: XCTestCase {
             _ = c.consider(printer: printer("FINISH", remainingS: 0, jobId: job), prefs: .default)
         }
         XCTAssertEqual(c.phase.count, 1)
-        XCTAssertEqual(c.phase["x2d|t3"], .done)
+        XCTAssertEqual(c.phase["x2d|t3"], .ended)
 
         var stale = ComingOff()
         stale.phase = ["x2d|old1": .done, "x2d|old2": .done, "x2d|t3": .done, "p1s|j1": .done]
@@ -343,7 +343,7 @@ final class ComingOffTests: XCTestCase {
             stale.consider(printer: printer("FINISH", remainingS: 0, jobId: "t3"), prefs: .default),
             "stale done neighbours cancel nothing"
         )
-        XCTAssertEqual(stale.phase, ["x2d|t3": .done, "p1s|j1": .done])
+        XCTAssertEqual(stale.phase, ["x2d|t3": .ended, "p1s|j1": .done])
     }
 
     func testQuietHoursSkipsComingOff() {
@@ -360,7 +360,7 @@ final class ComingOffTests: XCTestCase {
         )
         XCTAssertEqual(action?.immediate, false)
         XCTAssertNil(action?.interval)
-        XCTAssertEqual(c.phase["x2d|t1"], .done)
+        XCTAssertEqual(c.phase["x2d|t1"], .quiet)
     }
 
     func testQuietHoursContainsAndNextMorning() {
@@ -422,7 +422,7 @@ final class ComingOffTests: XCTestCase {
         var d = ComingOff()
         let night = d.consider(printer: printer("RUNNING", remainingS: 3600, jobId: "t1"), prefs: prefs, now: date(hour: 7, calendar: cal), calendar: cal)
         XCTAssertNil(night?.interval, "07:50 is inside midnight–9")
-        XCTAssertEqual(d.phase["x2d|t1"], .done)
+        XCTAssertEqual(d.phase["x2d|t1"], .quiet)
     }
 
     func testQuietHoursTitleFollowsHourCycle() {
