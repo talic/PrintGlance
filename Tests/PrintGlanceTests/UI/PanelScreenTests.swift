@@ -8,7 +8,7 @@ final class PanelScreenTests: XCTestCase {
     private func panel(_ h: ModelHarness) throws -> Screen {
         let s = try Screen(GlanceView(model: h.model))
         assertReadsWell(s)
-        XCTAssertEqual(s.size.width, 248)
+        XCTAssertEqual(s.size.width, 272)
         return s
     }
 
@@ -201,7 +201,7 @@ final class PanelScreenTests: XCTestCase {
         // The card window opens on it, like a panel open would.
         let window = try Screen(GlanceView(model: h.model, inWindow: true))
         assertReadsWell(window)
-        XCTAssertEqual(window.size.width, 248)
+        XCTAssertEqual(window.size.width, 272)
         XCTAssertEqual(Array(window.texts.prefix(2)), ["Gears", "P1S · Printing"])
         XCTAssertNil(h.model.takePendingSelection(), "taken once")
     }

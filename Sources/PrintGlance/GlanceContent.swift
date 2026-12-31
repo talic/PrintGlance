@@ -1,9 +1,16 @@
 import Foundation
 
+enum MenuBarMode: String, CaseIterable {
+    case detailed = "Detailed"
+    case progress = "Progress"
+    case compact = "Compact"
+}
+
 struct StripPresentation: Equatable, Hashable, Sendable {
     var systemImage: String
     var title: String
     var accessibilityLabel: String
+    var attention = false
 }
 
 struct AMSGroup: Equatable {
@@ -283,6 +290,56 @@ struct GlanceContent: Equatable, Sendable {
         "Print Finishing Soon (\(lead.map { "\($0) Min Before" } ?? "Off"))"
     }
 
+    static func menuPresentation(_ strip: StripPresentation, result: FeedResult, mode: MenuBarMode) -> StripPresentation {
+        var display = menuBarStrip(strip, compact: mode == .compact)
+        guard case let .doc(doc) = result, let main = doc.displayRow() else { return display }
+        if mode == .progress, main.printState == .printing {
+            display.title = paddedPercent(main.percent) ?? ""
+        }
+        let others = doc.printers.filter { row in
+            guard row.id != main.id else { return false }
+            switch row.printState {
+            case .paused: return true
+            case .failed: return !isCanceled(row)
+            case .offline: return offlineKind(row) != .switchedOff
+            default: return visibleForecast(row) != nil
+            }
+        }
+        if !others.isEmpty {
+            display.attention = true
+            let names = others.map { "\($0.name), \(stateWord($0))" }.joined(separator: ". ")
+            display.accessibilityLabel += ". Needs attention: \(names)"
+        }
+        return display
+    }
+
+    static func inventoryTitle(_ group: AMSGroup) -> String {
+        let title = group.title ?? group.trays.first?.unit.map { "AMS \($0)" } ?? "External"
+        guard let value = group.humidity else { return title }
+        return title + (value.hasSuffix("%") ? " · Humidity \(value)" : " · \(value)")
+    }
+
+    static func inventoryExpanded(_ group: AMSGroup, row: Printer, count: Int) -> Bool {
+        if row.printState.isActive { return false }
+        if let slot = runoutSlot(row) { return group.trays.contains { $0.label == slot } }
+        return count <= 2 || group.trays.first?.unit == row.trays?.first?.unit
+    }
+
+    static func activeSpool(_ row: Printer) -> String? {
+        guard let details = filamentLine(row) else { return nil }
+        return [row.filamentSlot, details].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    static func spoolValue(_ tray: AMSTray, row: Printer) -> String? {
+        if runoutSlot(row) == (tray.label ?? tray.id) { return "Runout" }
+        return tray.remain.map { "\($0)%" }
+    }
+
+    static func spoolIsLow(_ tray: AMSTray) -> Bool {
+        guard let remain = tray.remain else { return false }
+        return remain < FilamentAlert.thresholdPercent
+    }
+
     /// One Print Finishing Soon choice: "Off" or "10 Minutes Before".
     static func finishingSoonChoice(lead: Int?) -> String {
         lead.map { "\($0) Minutes Before" } ?? "Off"
@@ -290,6 +347,12 @@ struct GlanceContent: Equatable, Sendable {
 
     /// A printer list row's right side: "52% · 4:25 PM" while printing, else the state word.
     static func listDetail(_ row: Printer) -> String {
+        if let slot = runoutSlot(row) { return stateWord(row) + " · " + slot }
+        if row.printState == .offline {
+            if row.codeRejected == true { return "Code rejected" }
+            if offlineKind(row) == .lost { return "Connection lost" }
+            if offlineKind(row) == .awaitingState { return "Awaiting status" }
+        }
         guard row.printState == .printing, let pct = row.percent else { return stateWord(row) }
         guard let eta = row.eta, !eta.isEmpty else { return "\(pct)%" }
         return "\(pct)% · \(eta)"
@@ -666,7 +729,7 @@ struct GlanceContent: Equatable, Sendable {
 
     /// Trays matter when you are at the printer: before a print, after one, or on a paused runout.
     static func showsAMS(_ row: Printer) -> Bool {
-        [.idle, .finished, .failed, .paused].contains(row.printState)
+        [.printing, .starting, .idle, .finished, .failed, .paused].contains(row.printState)
     }
 
     static func subtitle(_ row: Printer) -> String {
@@ -1051,9 +1114,6 @@ enum GlanceCopy {
     static func feedDownReason(focused: String?, all: [String]) -> String? {
         all.first(where: codeRejected) ?? focused ?? all.first
     }
-
-    /// The toggle in the … menu that shows the menu bar icon without its percent and finish time.
-    static let compactIconToggle = "Compact Menu Bar Icon"
 
     /// Under the welcome step's "PrintGlance is in your menu bar." macOS hides icons that don't fit, left first.
     static let keepIconInView = "To keep the icon in view, hold Command and drag it to the right."

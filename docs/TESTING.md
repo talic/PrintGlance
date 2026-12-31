@@ -217,3 +217,5 @@ func testPausedCard() throws {
 **A README promise.** Add a `ShippingTests` case that checks both the README sentence and the constant or function behind it.
 
 **The feed.** Add to `Tests/Feed/test_feed.py`; stdlib `unittest`, Python 3.9, `@unittest.skipUnless(bambu.mqtt is not None, …)` for anything that needs paho.
+
+RenderStatesTests includes a Settings preview and the 272 point card in both appearances. MenuBarIconTests covers presentation modes and attention on other printers. The offscreen suite does not click the system menu or change login settings.

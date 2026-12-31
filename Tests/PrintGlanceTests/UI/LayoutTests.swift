@@ -45,11 +45,11 @@ final class LayoutTests: XCTestCase {
             hostile.filament = String(repeating: "Silk ", count: 40)
             let normal = try Screen(Rows.card(row)).size
             let grown = try Screen(Rows.card(hostile)).size
-            XCTAssertEqual(grown.width, 248, label)
+            XCTAssertEqual(grown.width, 272, label)
             XCTAssertEqual(grown.height, normal.height, accuracy: 1, "\(label): names stay on one line")
             // With several printers the subtitle carries the printer name too.
             let named = try Screen(Rows.card(hostile, namingPrinter: true))
-            XCTAssertEqual(named.size.width, 248, label)
+            XCTAssertEqual(named.size.width, 272, label)
             XCTAssertEqual(named.size.height, normal.height, accuracy: 1, "\(label): the named subtitle stays on one line")
         }
     }
