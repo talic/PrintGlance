@@ -144,13 +144,19 @@ Run these by hand before a release, or when touching the area. Ask the owner bef
 | The icon keeps its place after a relaunch and an update | Needs the real menu bar. On macOS 27.2 it came back in the same slot across a dozen relaunches, including a `dist/` build; `NSStatusItem Preferred Position Item-0` didn't move it. A Command-drag, then relaunch, wasn't tried. |
 | **Clear History…** asks first, and **Cancel** keeps the list | The confirmation is a modal `NSAlert`. `PanelScreenTests` presses the button with a stand-in action; `GlanceModelTests` covers the clearing. |
 
-**iPhone app and widget.** `make test` covers the shared logic, and CI builds the Xcode project. To see them, run `python3 scripts/fake-printer.py` (a pretend printer on `127.0.0.1:8883`; pass `PAUSE`, `PREPARE`, `FAILED`, `FINISH`, or `IDLE` for other states, and `--ignore-first-pushall` to answer each connection's first `pushall` with a delta that has no state), build the `PrintGlance` target for a simulator, and in the app enter IP `127.0.0.1` with any serial and code. The simulator reaches the Mac's localhost, so no real printer is involved. Checked that way: Connect, the card, small and medium widgets fetching on their own, Paused and Finished, light and dark. A build signed with a free Personal Team keeps the App Group on both targets and installs and opens on an iPhone. The search, run in the simulator on the owner's Wi-Fi, found exactly the two printers the Mac app watches. With both saved, the app and a medium widget showed both, live, ranked like the menu bar. Not checked yet:
+**iPhone app and widget.** `make test` covers the shared logic. CI builds both iOS targets for the simulator without signing them.
+
+Run `python3 scripts/fake-printer.py` on the Mac for a simulated printer. Build the `PrintGlance` target for a simulator. In Add Printer, enter `127.0.0.1` as the IP address and use a made-up serial and code. The simulator can reach the Mac's localhost. The automatic search can still run on the local network, so enter the address manually. Pass `PAUSE`, `PREPARE`, `FAILED`, `FINISH` or `IDLE` to try other states. With `--ignore-first-pushall`, the first request on each connection gets a delta without a state.
+
+Earlier simulator checks covered Connect, the card, small and medium widgets fetching on their own, Paused and Finished, light and dark. A build signed with a free Personal Team keeps the App Group on both targets and installs and opens on an iPhone. The search, run in the simulator on the owner's Wi-Fi, found exactly the two printers the Mac app watches. The app and a medium widget both showed live readings for the two printers. The app uses saved order and the widget uses the menu bar's ranking.
+
+The following checks are still open. A countdown can change from cached data. To confirm an independent widget refresh, look for a newer reading while the app stays in the background.
 
 | Check | Why it can't be automated here |
 |---|---|
-| A real iPhone: the Local Network prompt on Connect, and the widget reaching the printer on its own afterwards | Simulators skip Local Network privacy; extensions usually share the app's grant, but Apple doesn't document it for widgets. If the widget only ever shows what the app last saved, this is why. |
+| On a real iPhone, allow Local Network access when Add Printer first searches, then check that the widget can fetch a new reading on its own | The simulator skips the Local Network prompt. A shared App Group lets the widget display readings saved by the app even if the widget can't reach the printer. |
 | Lock Screen sizes (circular, rectangular, inline) | The simulator's Lock Screen editor didn't open from a tap; they build but haven't been seen. |
-| How often iOS really reloads the widget | WidgetKit's budget only shows on a device over a day. |
+| How often iOS reloads the widget during a print and while idle | Tests cover the requested times. Observing WidgetKit's actual schedule takes a day on a device. |
 
 To watch the running app from the shell without UI automation, a temporary `DistributedNotificationCenter` observer in `PrintGlanceApp.init` can run commands and write to `~/Library/Logs/PrintGlance.log`; remove it before committing. It doesn't run while an `NSAlert` is up; a `Timer` added to `RunLoop.main` in `.common` modes that reads commands from a file does. While the screen was locked, accessibility listed none of the app's windows, and the app couldn't come to the front. Mask serials and IPs when sharing the log.
 
