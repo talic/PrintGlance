@@ -50,7 +50,7 @@ final class Screen {
                 let label = Self.call(o, "accessibilityLabel") as? String ?? ""
                 out.append(Element(
                     role: role,
-                    // SwiftUI names an SF Symbol button by its title ("More"), not its label.
+                    // Some macOS versions expose only the symbol's title when the label is empty.
                     label: label.isEmpty ? Self.call(o, "accessibilityTitle") as? String ?? "" : label,
                     value: Self.call(o, "accessibilityValue").map { "\($0)" } ?? "",
                     enabled: (o.value(forKey: "accessibilityEnabled") as? Bool) ?? true,

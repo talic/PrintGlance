@@ -63,8 +63,8 @@ final class ShippingTests: XCTestCase {
     }
 
     func testCompactMenuBarIconShowsOnlyTheIcon() throws {
-        try readme(contains: "click **…** and turn on **Compact Menu Bar Icon**. The menu bar then shows only the icon, without the percent and finish time.")
-        XCTAssertEqual(GlanceCopy.compactIconToggle, "Compact Menu Bar Icon")
+        try readme(contains: "open **Settings…**, choose **General** and select **Compact**. The menu bar then shows only the icon, without the percent and finish time.")
+        XCTAssertEqual(MenuBarMode.allCases.map(\.rawValue), ["Detailed", "Progress", "Compact"])
         let printing = GlanceContent.strip(row: Printer(id: "x2d", name: "X2D", state: "RUNNING", percent: 52, job: "Benchy", jobId: "t1"))
         XCTAssertFalse(printing.title.isEmpty)
         XCTAssertEqual(GlanceContent.menuBarStrip(printing, compact: true).title, "")
@@ -125,7 +125,7 @@ final class ShippingTests: XCTestCase {
         XCTAssertEqual(QuietHours.starts.map { QuietHours(startHour: $0).endHour }, [6, 7, 8, 9])
         try readme(contains: "On a 24-hour clock they read **22:00–07:00**.")
         XCTAssertEqual(GlanceContent.quietHoursChoice(.default, locale: Locale(identifier: "en_GB")), "22:00–07:00")
-        try readme(contains: "such as **Quiet Hours (10 PM–7 AM)** or **Quiet Hours (Off)**")
+        try readme(contains: "such as **10 PM–7 AM** or **Off**")
         XCTAssertEqual(GlanceContent.quietHoursTitle(.default, locale: us), "Quiet Hours (10 PM–7 AM)")
         XCTAssertEqual(GlanceContent.quietHoursTitle(nil, locale: us), "Quiet Hours (Off)")
     }
@@ -147,7 +147,7 @@ final class ShippingTests: XCTestCase {
             ["Off", "5 Minutes Before", "10 Minutes Before", "15 Minutes Before", "30 Minutes Before"]
         )
         XCTAssertEqual(PrintNotifyPrefs.load(scratchDefaults()).finishingSoonLead, 10)
-        try readme(contains: "such as **Print Finishing Soon (10 Min Before)**")
+        try readme(contains: "such as **10 Minutes Before**")
         XCTAssertEqual(GlanceContent.finishingSoonTitle(lead: 10), "Print Finishing Soon (10 Min Before)")
     }
 
@@ -201,7 +201,7 @@ final class ShippingTests: XCTestCase {
         try readme(contains: "An external spool shows no percent, because the printer can't measure it. An empty external holder isn't listed.")
         XCTAssertEqual(BambuPrint.trays(["vt_tray": ["tray_type": "PLA", "remain": 0]]).map(GlanceContent.trayLine), ["External · PLA"])
         XCTAssertTrue(BambuPrint.trays(["vt_tray": ["tray_type": "", "remain": 0]]).isEmpty)
-        try readme(contains: "orange when the AMS is humid: **Humid**, or 60% and up")
+        try readme(contains: "orange symbol appears when the AMS is humid: **Humid**, or 60% and up")
         XCTAssertTrue(GlanceContent.isHumid(AMSUnit(id: "A", humidityLevel: 2)))
         XCTAssertEqual(GlanceContent.humidityText(AMSUnit(id: "A", humidityLevel: 2)), "Humid")
         XCTAssertTrue(GlanceContent.isHumid(AMSUnit(id: "A", humidityPercent: 60)))
@@ -215,10 +215,16 @@ final class ShippingTests: XCTestCase {
         XCTAssertNotNil(Data(base64Encoded: AppUpdate.signingKey), "the key the README's signature check uses")
     }
 
+    func testAttentionAndFreshnessPromises() throws {
+        try readme(contains: "The print card opens in a window on that printer.")
+        try readme(contains: "**Finish unconfirmed**")
+        try readme(contains: "**Runout** instead of its remaining estimate")
+    }
+
     func testDailyUpdateCheck() throws {
         try readme(contains: "Once a day PrintGlance checks GitHub.")
         XCTAssertEqual(AppUpdate.day, 24 * 60 * 60)
-        try readme(contains: "choose **PrintGlance** followed by its version number. The card shows **Update available**, or **PrintGlance is up to date**.")
+        try readme(contains: "choose **Check for Updates…**. The card shows **Update available**, or **PrintGlance is up to date**.")
         XCTAssertEqual(GlanceContent.updateCheckLine(.upToDate, available: nil), "PrintGlance is up to date")
     }
 

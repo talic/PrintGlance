@@ -22,8 +22,11 @@ final class CardScreenTests: XCTestCase {
 
     func testPrinting() throws {
         let s = try screen(Rows.printing())
-        XCTAssertEqual(s.texts, ["Benchy", "Printing", "16:25", "1h 24m left", "52%", "Layer 18 / 29", "PLA Matte  80%"])
-        XCTAssertTrue(s.controls.isEmpty, "nothing to press while it prints")
+        XCTAssertEqual(s.texts, ["Benchy", "Printing", "Estimated finish", "16:25", "1h 24m left", "52%", "Layer 18 / 29", "PLA Matte  80%"])
+        XCTAssertEqual(s.controls.map(\.label), ["AMS A · Humid"])
+        XCTAssertFalse(s.has("A1 · PLA Matte  80%"))
+        try s.press("AMS A · Humid")
+        XCTAssertTrue(s.has("A1 · PLA Matte  80%"))
     }
 
     func testWithSeveralPrintersTheCardNamesItsPrinter() throws {
@@ -44,12 +47,12 @@ final class CardScreenTests: XCTestCase {
         var row = Rows.printing()
         row.runout = Runout(percent: 78, at: "15:45", tray: "A1", name: "PLA Matte", color: "F5C6A0FF", backup: "A3")
         let s = try screen(row)
-        XCTAssertTrue(s.has("PLA Matte in A1 runs out around 15:45. AMS may switch to A3."), "\(s.texts)")
+        XCTAssertTrue(s.has("PLA Matte in A1 may run out around 15:45. Matching filament in A3."), "\(s.texts)")
     }
 
     func testStartingShowsTheStageAndHeaters() throws {
         let s = try screen(Rows.starting())
-        XCTAssertEqual(s.texts, ["Benchy", "Heating", "16:25", "1h 24m left", "Nozzle 186 / 220° · Bed 48 / 60°", "PLA Matte  80%"],
+        XCTAssertEqual(s.texts, ["Benchy", "Heating", "Estimated finish", "16:25", "1h 24m left", "Nozzle 186 / 220° · Bed 48 / 60°", "PLA Matte  80%"],
                        "the heaters come right under the time, and there's no 0% bar or layer 0 yet")
     }
 
@@ -58,12 +61,24 @@ final class CardScreenTests: XCTestCase {
         XCTAssertEqual(s.texts, [
             "Benchy", "Paused",
             "Filament ran out in AMS A, slot 1.", "Error 0700-2000-0002-0001",
-            "52%", "Layer 18 / 29", "PLA Matte  80%",
-            "1h 24m left",
-            "AMS A · Humid", "A1 · PLA Matte  80%", "A2 · PLA Basic  12%", "A3 · Empty", "A4 · PETG HF  40%",
+            "52%", "Layer 18 / 29",
+            "1h 24m left after resuming",
         ], "the reason leads; time left, which holds still while paused, follows the bar")
+        XCTAssertTrue(s.has("A1 · Runout"))
+        XCTAssertFalse(s.has("A1 · PLA Matte  80%"))
         XCTAssertFalse(s.has("16:25"), "a paused finish time slides, so the card shows time left")
         XCTAssertEqual(try s.control("Look up error 0700-2000-0002-0001").role, "AXLink")
+    }
+
+    func testRunoutRequiresMatchingSlotAndStop() {
+        var row = Rows.paused(hms: "0701-2200-0002-0001")
+        XCTAssertEqual(GlanceContent.runoutSlot(row), "B3")
+        row.filamentSlot = "A1"
+        XCTAssertNotNil(GlanceContent.filamentLine(row))
+        row.state = "RUNNING"
+        XCTAssertNil(GlanceContent.runoutSlot(row))
+        XCTAssertNil(GlanceContent.finishMessage(duration: nil))
+        XCTAssertEqual(GlanceContent.finishMessage(duration: 3670), "Took 1h 01m.")
     }
 
     func testPausedWithTwoCodesExplainsEach() throws {
@@ -75,7 +90,7 @@ final class CardScreenTests: XCTestCase {
             "Filament ran out in AMS A, slot 1.", "Error 0700-2000-0002-0001",
             "The filament cutter is stuck.", "Error 0700-8002",
         ])
-        XCTAssertEqual(s.controls.map(\.label), ["Look up error 0700-2000-0002-0001", "Look up error 0700-8002"])
+        XCTAssertEqual(s.controls.map(\.label), ["Look up error 0700-2000-0002-0001", "Look up error 0700-8002", "AMS A · Humid"])
 
         row.hmsCode = "0700-4500-0002-0003"
         let same = try screen(row)
@@ -95,7 +110,7 @@ final class CardScreenTests: XCTestCase {
         XCTAssertEqual(Array(s.texts.prefix(6)), [
             "Benchy", "Failed",
             "The nozzle overheated. Turn the printer off and have it checked.", "Error 0300-806E",
-            "Stopped at 37% · Layer 18 / 29", "AMS A · Humid",
+            "Stopped at 37% · Layer 18 / 29",
         ])
         XCTAssertFalse(s.has("37%"), "no progress bar once it stopped")
     }
@@ -113,13 +128,13 @@ final class CardScreenTests: XCTestCase {
         XCTAssertEqual(Array(s.texts.prefix(2)), ["Benchy", "Canceled"])
         XCTAssertFalse(s.has("Error 0300-400C"))
         XCTAssertFalse(s.has("No error reported."))
-        XCTAssertTrue(s.controls.isEmpty, "nothing to look up")
+        XCTAssertFalse(s.controls.contains { $0.role == "AXLink" })
     }
 
     func testFinishedSaysHowLongAgoAndHowLongItTook() throws {
         let ended = Rows.now - 40 * 60
         let s = try screen(Rows.finished(), endedAt: ended, startedAt: ended - 283 * 60)
-        XCTAssertEqual(Array(s.texts.prefix(5)), ["Benchy", "Finished", "40m ago", "Took 4h 43m", "AMS A · Humid"])
+        XCTAssertEqual(Array(s.texts.prefix(5)), ["Benchy", "Finished", "40m ago", "Took 4h 43m"])
         XCTAssertTrue(s.has("A1 · PLA Matte  80%"))
     }
 
@@ -133,21 +148,27 @@ final class CardScreenTests: XCTestCase {
 
     func testFinishedWhileTheAppWasClosedHasNoTime() throws {
         let s = try screen(Rows.finished())
-        XCTAssertEqual(Array(s.texts.prefix(3)), ["Benchy", "Finished", "AMS A · Humid"])
+        XCTAssertEqual(Array(s.texts.prefix(3)), ["Benchy", "Finished"])
         XCTAssertFalse(s.texts.contains { $0.hasSuffix("ago") || $0.hasPrefix("Took") })
     }
 
     func testIdleListsTheSlotsLikeThePrinter() throws {
         let s = try screen(Rows.idle())
-        XCTAssertEqual(s.texts, ["X2D", "Idle", "AMS A · Humid", "A1 · PLA Matte  80%", "A2 · PLA Basic  12%", "A3 · Empty", "A4 · PETG HF  40%"])
+        XCTAssertEqual(s.texts, ["X2D", "Idle"])
+        XCTAssertNotNil(s.find("AMS A · Humid"))
+        for label in ["A1 · PLA Matte  80%", "A2 · PLA Basic  12%", "A3 · Empty", "A4 · PETG HF  40%"] {
+            XCTAssertTrue(s.has(label), label)
+        }
     }
 
     func testIdleWithEveryUnitAndExternalSpools() throws {
         let s = try screen(Rows.idle(Rows.fullAMS))
-        for header in ["AMS A · Dry", "AMS D · Dry", "AMS HT-A · 45%"] {
-            XCTAssertTrue(s.has(header), header)
+        for header in ["AMS A · Dry", "AMS D · Dry", "AMS HT-A · Humidity 45%"] {
+            XCTAssertNotNil(s.find(header), header)
         }
+        try s.press("AMS HT-A · Humidity 45%")
         XCTAssertTrue(s.has("HT-A · PLA Matte  80%"))
+        try s.press("External")
         XCTAssertTrue(s.has("External R · TPU 95A"), "no percent: the printer can't measure an external spool")
         XCTAssertTrue(s.has("External L · PLA Basic"))
         XCTAssertFalse(s.texts.contains { $0.hasPrefix("External") && $0.hasSuffix("%") }, "\(s.texts)")

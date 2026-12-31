@@ -146,6 +146,33 @@ final class MenuBarIconTests: XCTestCase {
 /// The model's side: the compact icon preference and the once-ever notice.
 @MainActor
 final class MenuBarIconModelTests: XCTestCase {
+    func testProgressModeAndAttentionSurviveSelection() throws {
+        let h = ModelHarness(self)
+        let links = h.add(.x2d(), .p1s())
+        links.forEach { $0.accept() }
+        links[0].report(Report.running())
+        links[1].report(Report.state("FAILED"))
+        h.model.menuMode = .progress
+        XCTAssertEqual(h.model.strip.title, "\u{2007}52%")
+        XCTAssertTrue(h.model.strip.attention)
+        XCTAssertTrue(h.model.strip.accessibilityLabel.contains("P1S, Failed"))
+        links[1].report(Report.state("IDLE"))
+        XCTAssertFalse(h.model.strip.attention)
+        h.relaunch()
+        XCTAssertEqual(h.model.menuMode, .progress)
+    }
+
+    func testExistingCompactSettingMigratesUntilAnExplicitChoice() {
+        let h = ModelHarness(self)
+        h.defaults.set(true, forKey: GlanceModel.compactMenuBarKey)
+        h.relaunch()
+        XCTAssertEqual(h.model.menuMode, .compact)
+        h.model.menuMode = .detailed
+        h.relaunch()
+        XCTAssertEqual(h.model.menuMode, .detailed)
+        XCTAssertFalse(h.model.compactMenuBar)
+    }
+
     func testCompactIconIsOffUntilTurnedOnAndStaysOn() throws {
         let h = ModelHarness(self)
         XCTAssertFalse(h.model.compactMenuBar)
@@ -178,5 +205,29 @@ final class MenuBarIconModelTests: XCTestCase {
         XCTAssertTrue(h.model.hiddenIconNoticeShown, "a relaunch doesn't show it again")
         XCTAssertEqual(GlanceModel.hiddenIconNoticeKey, "pg.menuBar.hiddenNoticeShown")
         XCTAssertEqual(GlanceModel.compactMenuBarKey, "pg.menuBar.compact")
+    }
+
+    /// Printer reports arrive as main queue blocks. The watch decides in one too, so an alert opened right there
+    /// would keep them waiting until someone closes it.
+    func testReportsKeepArrivingWhileTheNoticeIsOpen() {
+        @MainActor final class Seen { var report = false }
+        _ = NSApplication.shared
+        let seen = Seen()
+        let closed = expectation(description: "the alert closed")
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                MenuBarIcon.openAlert {
+                    DispatchQueue.main.async { MainActor.assumeIsolated { seen.report = true } }
+                    // Stands in for the alert: a nested run loop in the mode `runModal` uses.
+                    let deadline = Date().addingTimeInterval(1)
+                    while !seen.report, Date() < deadline {
+                        RunLoop.main.run(mode: .modalPanel, before: Date().addingTimeInterval(0.05))
+                    }
+                    XCTAssertTrue(seen.report, "a report waited for the alert to close")
+                    closed.fulfill()
+                }
+            }
+        }
+        wait(for: [closed], timeout: 5)
     }
 }

@@ -156,6 +156,7 @@ final class PhoneGlanceTests: XCTestCase {
         XCTAssertEqual(store.statuses.first { $0.printer.id == "20P9AJ5B0700123" }, PhoneStatus(printer: x2dRow, at: fetched + 900))
         XCTAssertEqual(store.statuses.first { $0.printer.id == p1s.serial }?.at, fetched, "a printer that didn't answer keeps its last status")
 
+        XCTAssertEqual(store.statuses.first { $0.printer.id == p1s.serial }?.unreachable, true)
         store.save([p1s])
         XCTAssertEqual(store.statuses.map(\.printer.id), [p1s.serial], "a removed printer's status goes too")
     }
@@ -185,12 +186,30 @@ final class PhoneGlanceTests: XCTestCase {
         ))
         XCTAssertEqual(lines(Rows.printing(), at: fetched + 5).detail, "1h 24m left", "seconds after the look, still the printer's minutes")
         let later = lines(Rows.printing(), at: fetched + 30 * 60)
-        XCTAssertEqual(later.hero, "15:26", "the finish time holds between looks")
-        XCTAssertEqual(later.detail, "54m left")
+        XCTAssertNil(later.hero)
+        XCTAssertEqual(later.state, "X2D · Last known · Printing")
+        XCTAssertEqual(later.footer, "Last seen 30m ago")
+        XCTAssertEqual(later.detail, "Estimated finish 15:26")
         XCTAssertEqual(later.percent, 52, "the percent is what the printer said, not a guess")
-        XCTAssertEqual(lines(Rows.printing(), at: fetched + 84 * 60 - 30).detail, "1m left")
-        XCTAssertEqual(lines(Rows.printing(), at: fetched + 84 * 60).detail, "Should be done")
-        XCTAssertEqual(lines(Rows.printing(), at: fetched + 24 * 3600).footer, "Updated 14:02 yesterday")
+        XCTAssertEqual(lines(Rows.printing(), at: fetched + 84 * 60 - 30).detail, "Estimated finish 15:26")
+        XCTAssertEqual(lines(Rows.printing(), at: fetched + 84 * 60).detail, "Finish unconfirmed")
+        XCTAssertEqual(lines(Rows.printing(), at: fetched + 24 * 3600).footer, "Last seen 14:02 yesterday")
+    }
+
+    func testRunoutOverridesThePreviousSlotReading() throws {
+        let row = Rows.paused()
+        let tray = try XCTUnwrap(GlanceContent.amsGroups(row).flatMap(\.trays).first { $0.label == "A1" })
+        XCTAssertFalse(GlanceContent.slotInUse(tray, row: row))
+        XCTAssertEqual(GlanceContent.slotDescription(tray, row: row), "A1 · PLA Matte · Runout")
+        var active = Rows.printing()
+        active.filamentSlot = "A1"
+        XCTAssertTrue(GlanceContent.slotInUse(tray, row: active))
+        XCTAssertFalse(GlanceContent.slotInUse(tray, row: Rows.idle()))
+        let status = PhoneStatus(printer: row, at: fetched, unreachable: true)
+        let lines = GlanceContent.phone(status, printer: .x2d(), now: fetched, calendar: gmt, locale: gb)
+        XCTAssertTrue(lines.outdated)
+        XCTAssertTrue(lines.state.contains("Last known"))
+        XCTAssertEqual(lines.footer, "Last seen 14:02")
     }
 
     func testStartingNamesTheStage() {
@@ -203,12 +222,13 @@ final class PhoneGlanceTests: XCTestCase {
     func testPausedHoldsTimeLeftAndSaysWhy() {
         let l = lines(Rows.paused())
         XCTAssertEqual(l.state, "X2D · Paused")
-        XCTAssertEqual(l.hero, "1h 24m left", "a paused finish time slides, so it shows time left")
+        XCTAssertNil(l.hero)
+        XCTAssertEqual(l.warning, "A1 is out of filament")
         XCTAssertEqual(l.detail, "Filament ran out in AMS A, slot 1.")
         XCTAssertEqual(l.short, "Paused · 52%")
         XCTAssertEqual(l.systemImage, "pause.fill")
         XCTAssertEqual(l.tint, .paused, "orange, like the Mac card")
-        XCTAssertEqual(lines(Rows.paused(), at: fetched + 3600).hero, "1h 24m left")
+        XCTAssertEqual(lines(Rows.paused(), at: fetched + 3600).extra.last, "1h 24m left after resuming")
     }
 
     func testFailedFinishedAndIdle() {
@@ -284,8 +304,8 @@ final class PhoneGlanceTests: XCTestCase {
 
         var long = Rows.printing()
         long.remainingS = 10 * 3600
-        XCTAssertEqual(GlanceContent.phoneEntryDates([printing, PhoneStatus(printer: long, at: fetched)], now: fetched).count, 121)
-        XCTAssertEqual(GlanceContent.phoneEntryDates([paused], now: fetched), [fetched])
+        XCTAssertEqual(GlanceContent.phoneEntryDates([printing, PhoneStatus(printer: long, at: fetched)], now: fetched).count, 122)
+        XCTAssertEqual(GlanceContent.phoneEntryDates([paused], now: fetched), [fetched, fetched + 1200])
         XCTAssertEqual(GlanceContent.phoneEntryDates([], now: fetched), [fetched])
     }
 
@@ -301,6 +321,42 @@ final class PhoneGlanceTests: XCTestCase {
         var nearlyDone = Rows.printing()
         nearlyDone.remainingS = 5 * 60
         XCTAssertEqual(next(Rows.printing(), nearlyDone), 6 * 60, "just after the first finish time, to catch Finished")
+    }
+
+    /// The app reloads the widget right after its own look; asking the printer again seconds later would take
+    /// another of the few connections it allows.
+    func testTheWidgetDoesNotAskAPrinterTheAppJustAsked() {
+        let p1s = PrinterSettings(ip: "192.0.2.12", serial: "01P00A000000001", accessCode: "c0de", name: "P1S")
+        var x2dRow = Rows.printing()
+        x2dRow.id = PrinterSettings.x2d().serial
+        var p1sRow = Rows.idle()
+        p1sRow.id = p1s.serial
+        let statuses = [PhoneStatus(printer: x2dRow, at: fetched), PhoneStatus(printer: p1sRow, at: fetched - 3600)]
+        func asks(_ now: Date, _ statuses: [PhoneStatus] = statuses) -> [String] {
+            GlanceContent.phoneNeedsFetch(statuses: statuses, printers: [.x2d(), p1s], now: now).map(\.serial)
+        }
+        XCTAssertEqual(asks(fetched + 2), [p1s.serial], "the X2D answered the app 2 s ago; the P1S an hour ago")
+        XCTAssertEqual(asks(fetched + 2, [PhoneStatus(printer: x2dRow, at: fetched), PhoneStatus(printer: p1sRow, at: fetched)]), [],
+                       "every status fresh: the widget only redraws")
+        XCTAssertEqual(asks(fetched + 59, [PhoneStatus(printer: x2dRow, at: fetched)]), [p1s.serial], "never reached: asked")
+        XCTAssertEqual(asks(fetched + 60), ["20P9AJ5B0700123", p1s.serial], "a minute on, it asks again")
+        XCTAssertEqual(asks(fetched - 600), ["20P9AJ5B0700123", p1s.serial], "a status from the future (the clock moved back) isn't fresh")
+        XCTAssertEqual(asks(fetched, []), ["20P9AJ5B0700123", p1s.serial])
+        var spaced = PrinterSettings.x2d()
+        spaced.serial = " 20P9AJ5B0700123 "
+        XCTAssertEqual(GlanceContent.phoneNeedsFetch(statuses: statuses, printers: [spaced], now: fetched + 2), [], "serials match trimmed")
+    }
+
+    /// A reload the widget scheduled itself always asks, so it never misses Finished.
+    func testAScheduledReloadIsNeverFresh() {
+        for seconds in [1, 30, 59, 60, 84 * 60] {
+            var row = Rows.printing()
+            row.id = PrinterSettings.x2d().serial
+            row.remainingS = seconds
+            let statuses = [PhoneStatus(printer: row, at: fetched)]
+            let next = GlanceContent.phoneNextFetch(statuses, now: fetched)
+            XCTAssertEqual(GlanceContent.phoneNeedsFetch(statuses: statuses, printers: [.x2d()], now: next), [.x2d()], "\(seconds) s left")
+        }
     }
 
     func testFailureSaysWhatToCheckOnTheIPhone() {
@@ -364,7 +420,7 @@ final class PhoneGlanceTests: XCTestCase {
         XCTAssertEqual(GlanceCopy.phoneConnected(.failed("MQTT CONNACK 5"), name: "NCC-1701"), rejected)
         XCTAssertEqual(GlanceCopy.phoneTooMany(), PhoneAlert(
             title: "Can't add another printer",
-            message: "PrintGlance watches up to four printers. To add another, tap a printer, then tap Remove Printer."
+            message: "PrintGlance watches up to four printers. To add another, tap a printer, tap Edit, then tap Remove Printer."
         ))
         XCTAssertEqual(SavedPrinters.maxCount, 4, "the alert's number")
     }
@@ -440,7 +496,7 @@ final class PhoneGlanceTests: XCTestCase {
         typed.serial = "20p9aj5b0700123"
         XCTAssertEqual(
             GlanceContent.phoneAlreadyAdded(typed, saved: [voyager]),
-            "You already added this printer. To change it, tap Cancel, then tap its card."
+            "You already added this printer. To change it, tap Cancel, tap its card, then tap Edit."
         )
         XCTAssertNil(GlanceContent.phoneAlreadyAdded(newHit, saved: [voyager]))
         XCTAssertNil(GlanceContent.phoneAlreadyAdded(.empty, saved: [voyager]), "nothing typed yet")
@@ -480,8 +536,8 @@ final class PhoneGlanceTests: XCTestCase {
         let medium = try Screen(PhoneCard(lines: lines(Rows.paused()), showsExtra: true).frame(width: 320, height: 140))
         assertReadsWell(medium)
         XCTAssertEqual(medium.texts, [
-            "Benchy", "X2D · Paused", "1h 24m left", "Filament ran out in AMS A, slot 1.", "52%",
-            "Layer 18 / 29", "PLA Matte  80%", "Updated 14:02",
+            "Benchy", "X2D · Paused", "A1 is out of filament", "52%",
+            "Layer 18 / 29", "1h 24m left after resuming", "Updated 14:02",
         ])
     }
 }

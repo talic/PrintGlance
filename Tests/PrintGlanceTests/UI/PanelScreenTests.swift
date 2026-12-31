@@ -8,7 +8,7 @@ final class PanelScreenTests: XCTestCase {
     private func panel(_ h: ModelHarness) throws -> Screen {
         let s = try Screen(GlanceView(model: h.model))
         assertReadsWell(s)
-        XCTAssertEqual(s.size.width, 248)
+        XCTAssertEqual(s.size.width, 272)
         return s
     }
 
@@ -134,10 +134,19 @@ final class PanelScreenTests: XCTestCase {
         XCTAssertEqual(try panel(h).texts, ["Add your printer", "Can't check for updates"])
     }
 
+    /// SwiftUI exposes either the explicit menu label or the symbol's default title.
+    /// Check both names without relaxing control count, order or the labels that follow.
+    private func assertMenuControls(_ screen: Screen, followedBy other: [String],
+                                    file: StaticString = #filePath, line: UInt = #line) {
+        let labels = screen.controls.map(\.label)
+        XCTAssertTrue(labels == ["More options"] + other || labels == ["More"] + other,
+                      "Expected the More menu followed by \(other), got \(labels)", file: file, line: line)
+    }
+
     func testFirstRunOffersAddPrinter() throws {
         let s = try panel(ModelHarness(self))
         XCTAssertEqual(s.texts, ["Add your printer"])
-        XCTAssertEqual(s.controls.map(\.label), ["More", "Add Printer"])
+        assertMenuControls(s, followedBy: ["Add Printer"])
     }
 
     func testConnecting() throws {
@@ -201,7 +210,7 @@ final class PanelScreenTests: XCTestCase {
         // The card window opens on it, like a panel open would.
         let window = try Screen(GlanceView(model: h.model, inWindow: true))
         assertReadsWell(window)
-        XCTAssertEqual(window.size.width, 248)
+        XCTAssertEqual(window.size.width, 272)
         XCTAssertEqual(Array(window.texts.prefix(2)), ["Gears", "P1S · Printing"])
         XCTAssertNil(h.model.takePendingSelection(), "taken once")
     }
@@ -213,7 +222,7 @@ final class PanelScreenTests: XCTestCase {
         link.report(Report.state("IDLE"))
         let s = try panel(h)
         XCTAssertEqual(s.texts, ["X2D", "Idle"])
-        XCTAssertEqual(s.controls.map(\.label), ["More"])
+        assertMenuControls(s, followedBy: [])
     }
 
     // MARK: - History
@@ -232,6 +241,28 @@ final class PanelScreenTests: XCTestCase {
         )
     }
 
+    func testHistoryFiltersKeepTheMostRecentNameAndDistinguishCancels() throws {
+        let now = Rows.now
+        var older = historyRow(1, outcome: JobLog.outcomeFail)
+        older.startAt = now - 86400
+        older.name = "Former name"
+        older.failCode = GlanceContent.cancelCode
+        older.sawStart = false
+        older.pauses = ["", "0700-2000-0002-0001"]
+        let rows = [historyRow(0), historyRow(0, serial: "p1s", outcome: JobLog.outcomeFail), older]
+        XCTAssertEqual(GlanceContent.historyPrinters(rows).map(\.name), ["X2D", "P1S"])
+        let result = GlanceContent.historyDays(rows, printer: "x2d", outcome: "Canceled", now: now)
+        XCTAssertEqual(result.first?.title, "Yesterday")
+        XCTAssertEqual(result.flatMap(\.rows), [older])
+        XCTAssertTrue(GlanceContent.historyDays(rows, printer: "x2d", outcome: "Failed", now: now).isEmpty)
+        let details = GlanceContent.historyDetails(older)
+        XCTAssertTrue(details[0].hasPrefix("First seen"))
+        XCTAssertTrue(GlanceContent.historySummary(older, showPrinter: false).hasPrefix("First seen"))
+        XCTAssertTrue(details.contains("Pause 1 · No error reported."))
+        XCTAssertTrue(details.contains { $0.hasPrefix("Pause 2 · Filament ran out") })
+        XCTAssertFalse(details.contains { $0.hasPrefix("Error ") })
+    }
+
     func testEmptyHistory() throws {
         var closed = 0
         let s = try Screen(HistoryView(rows: [], now: Rows.now, onExport: {}, onClose: { closed += 1 }))
@@ -247,12 +278,16 @@ final class PanelScreenTests: XCTestCase {
         let rows = [historyRow(0, outcome: nil), historyRow(1, outcome: JobLog.outcomeFail, job: nil), historyRow(2)]
         let s = try Screen(HistoryView(rows: rows, now: Rows.now, onExport: { exported += 1 }, onClose: {}))
         // Each row reads as one element: "<job or printer>, <started> · <took> · <outcome>".
-        let read = Array(s.texts.dropFirst())
-        XCTAssertEqual(read.count, 3)
+        let read = s.controls.map(\.label).filter { $0.contains(" · ") }
+        guard read.count == 3 else { return XCTFail("Unexpected history rows \(read)") }
         XCTAssertTrue(read[0].hasPrefix("Benchy, ") && read[0].hasSuffix(" · Printing"), read[0])
         XCTAssertTrue(read[1].hasPrefix("X2D, ") && read[1].hasSuffix(" · 2h 05m · Failed"), "no job name: the printer's; \(read[1])")
         XCTAssertTrue(read[2].hasPrefix("Benchy, ") && read[2].hasSuffix(" · 2h 05m · Finished"), read[2])
         XCTAssertFalse(read[2].contains("X2D"), "one printer, so rows don't name it")
+        try s.press(read[0])
+        XCTAssertTrue(s.has("Filament · PLA"))
+        try s.press(read[0])
+        XCTAssertFalse(s.has("Filament · PLA"))
         try s.press("Export CSV")
         XCTAssertEqual(exported, 1)
     }
@@ -262,7 +297,7 @@ final class PanelScreenTests: XCTestCase {
         let s = try Screen(HistoryView(rows: [historyRow(0, outcome: nil), historyRow(1)], now: Rows.now,
                                        onExport: {}, onClose: {}, onClear: { cleared += 1 }))
         assertReadsWell(s)
-        XCTAssertEqual(s.controls.map(\.label), ["Back", "Export CSV", "Clear History…"])
+        XCTAssertTrue(try s.control("Clear History…").enabled)
         try s.press("Clear History…")
         XCTAssertEqual(cleared, 1)
 
@@ -274,8 +309,8 @@ final class PanelScreenTests: XCTestCase {
 
     func testHistoryNamesThePrinterWhenThereAreSeveral() throws {
         let s = try Screen(HistoryView(rows: [historyRow(0), historyRow(1, serial: "p1s")], now: Rows.now, onExport: {}, onClose: {}))
-        XCTAssertTrue(s.texts.contains { $0.hasPrefix("Benchy, X2D · ") }, "\(s.texts)")
-        XCTAssertTrue(s.texts.contains { $0.hasPrefix("Benchy, P1S · ") })
+        XCTAssertTrue(s.controls.contains { $0.label.hasPrefix("Benchy, X2D · ") }, "\(s.texts)")
+        XCTAssertTrue(s.controls.contains { $0.label.hasPrefix("Benchy, P1S · ") })
     }
 
     func testHistoryRowWithoutAJobNamesThePrinterOnceAndSaysCanceled() throws {
@@ -283,7 +318,7 @@ final class PanelScreenTests: XCTestCase {
         canceled.failCode = GlanceContent.cancelCode
         let s = try Screen(HistoryView(rows: [historyRow(0), canceled], now: Rows.now, onExport: {}, onClose: {}))
         assertReadsWell(s)
-        let row = try XCTUnwrap(s.texts.first { $0.hasPrefix("P1S, ") }, "\(s.texts)")
+        let row = try XCTUnwrap(s.controls.map(\.label).first { $0.hasPrefix("P1S, ") }, "\(s.texts)")
         XCTAssertFalse(row.hasPrefix("P1S, P1S"), "the title already names the printer: \(row)")
         XCTAssertTrue(row.hasSuffix(" · 2h 05m · Canceled"), row)
         XCTAssertFalse(row.contains("The print was canceled."), "the outcome says it")

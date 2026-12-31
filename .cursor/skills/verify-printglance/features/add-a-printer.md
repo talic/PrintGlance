@@ -4,7 +4,7 @@ Add a printer finds printers on this Wi-Fi, takes the access code, and stays ope
 
 ## Sub-features
 
-- `setup-pick` lists found printers, refuses one that is already saved, and fills the name from the pick.
+- `setup-pick` lists found printers, refuses one that is already saved, and fills the name from the pick. A single eligible result is selected automatically. Changing the selection clears a previous code.
 - `setup-code` enables Connect once an access code is typed, and hints until it is 8 characters.
 - `setup-connect` shows Connected after the printer answers, with Open at login on, and Done closes the window.
 - `setup-fail` shows the rejected-code sentence and Try Again.
@@ -15,7 +15,7 @@ Add a printer finds printers on this Wi-Fi, takes the access code, and stays ope
 - To add another, click the printer icon, click …, and choose Add Printer….
 - Under Printers on this Wi-Fi, click the printer, type the access code from the printer's screen, and click Connect.
 - If the printer is not in the list, click Printer not listed?, then type the IP address and the serial. With an empty list it opens by itself.
-- To change a printer, click … and choose Edit followed by its name. The Edit window does not search: it shows the access code, name, and IP address, and the serial as text.
+- To change a printer, click … and choose Edit followed by its name. The Edit window does not search: it shows the masked access code (Show access code reveals it), name, and IP address, and the serial as text.
 
 ## Driving it with Screen
 

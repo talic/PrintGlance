@@ -26,8 +26,9 @@ struct Entry: TimelineEntry {
     var cards: [PhoneLines]
 }
 
-/// Asks the printers each time iOS reloads the widget. Off their Wi-Fi the asks fail fast and the widget
-/// keeps the last statuses, which the app also saves when it asks.
+/// Asks the printers each time iOS reloads the widget, except those the app asked in the last minute: it
+/// reloads the widget right after its own look. Off their Wi-Fi the asks fail fast and the widget keeps the
+/// last statuses, which the app also saves when it asks.
 struct Provider: AppIntentTimelineProvider {
     func placeholder(in context: Context) -> Entry {
         let x2d = PrinterSettings(ip: "", serial: "", accessCode: "", name: "X2D")
@@ -45,8 +46,9 @@ struct Provider: AppIntentTimelineProvider {
     func timeline(for configuration: PrinterIntent, in context: Context) async -> Timeline<Entry> {
         let store = PhoneStore.shared
         let printers = store?.printers ?? []
-        if let store, !printers.isEmpty {
-            store.record(await PrinterFetch.fetchAll(printers), at: Date())
+        if let store {
+            let stale = GlanceContent.phoneNeedsFetch(statuses: store.statuses, printers: printers, now: Date())
+            if !stale.isEmpty { store.record(await PrinterFetch.fetchAll(stale), at: Date()) }
         }
         let statuses = store?.statuses ?? []
         let now = Date()
@@ -76,7 +78,7 @@ struct EntryView: View {
         switch family {
         case .accessoryCircular:
             Group {
-                if let percent = lines.percent {
+                if let percent = lines.percent, !lines.outdated {
                     Gauge(value: Double(min(max(percent, 0), 100)), in: 0 ... 100) {
                         Image(systemName: lines.systemImage)
                     } currentValueLabel: {
@@ -95,8 +97,8 @@ struct EntryView: View {
         case .accessoryRectangular:
             VStack(alignment: .leading, spacing: 2) {
                 Text(lines.title).font(.headline).lineLimit(1)
-                Text(lines.short).monospacedDigit().lineLimit(1)
-                if let percent = lines.percent {
+                Text(lines.outdated ? lines.short : lines.warning ?? lines.short).monospacedDigit().lineLimit(1)
+                if let percent = lines.percent, !lines.outdated {
                     ProgressView(value: Double(min(max(percent, 0), 100)), total: 100)
                 } else if let detail = lines.detail {
                     Text(detail).font(.caption).lineLimit(1)
@@ -104,7 +106,7 @@ struct EntryView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         case .accessoryInline:
-            Label(lines.short, systemImage: lines.systemImage)
+            Label(lines.outdated ? lines.short : lines.warning ?? lines.short, systemImage: lines.systemImage)
         case .systemMedium where entry.cards.count > 1:
             HStack(spacing: 16) {
                 PhoneCard(lines: entry.cards[0])

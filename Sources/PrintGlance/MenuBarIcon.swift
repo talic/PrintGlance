@@ -45,6 +45,14 @@ enum MenuBarIcon {
     static func nextCheck(hiddenSince: Date?, quietSince: Date, lastLook: Date?) -> Date? {
         hiddenSince.map { max($0, quietSince, lastLook ?? .distantPast) + hold }
     }
+
+    /// Runs `open`, which shows an alert, from the run loop instead of from a main queue block. The main queue runs
+    /// one block at a time, so an alert opened inside one holds up every other block until it closes, and the
+    /// printers' reports arrive on that queue.
+    @MainActor
+    static func openAlert(_ open: @escaping @MainActor @Sendable () -> Void) {
+        RunLoop.main.perform { MainActor.assumeIsolated { open() } }
+    }
 }
 
 /// Watches the menu bar item from outside its SwiftUI label: sets its tooltip, and says once if macOS hid it.
@@ -203,7 +211,7 @@ final class MenuBarIconWatch {
         }
         judged = true
         model.log("menu bar icon hidden: no room for it")
-        showNoticeOnce()
+        MenuBarIcon.openAlert { [weak self] in self?.showNoticeOnce() }
     }
 
     private func signals() -> MenuBarIconSignals {

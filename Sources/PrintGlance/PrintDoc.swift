@@ -35,7 +35,7 @@ struct PrintDoc: Codable, Equatable, Sendable {
                 }
             default: tier = 5
             }
-            let soonest = tier == 1 ? p.remainingS ?? .max : 0
+            let soonest = tier == 1 ? p.positiveTimeLeft ?? .max : 0
             return (tier, p.id == focusId ? 0 : 1, soonest, i)
         }
         return printers.enumerated().sorted { key($0.offset, $0.element) < key($1.offset, $1.element) }.map(\.element)
@@ -129,6 +129,8 @@ struct Printer: Codable, Equatable, Sendable {
     var state: String
     var percent: Int?
     var remainingS: Int?
+    /// Zero is also sent while the printer is still working out a new estimate.
+    var positiveTimeLeft: Int? { remainingS.flatMap { $0 > 0 ? $0 : nil } }
     var job: String?
     var layer: Int?
     var layerTotal: Int?

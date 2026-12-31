@@ -81,6 +81,7 @@ struct Pace: Codable, Equatable {
     /// False until the percent first moves, so the clock starts on a whole percent.
     var anchored = false
     var pausedS = 0.0
+    var pendingPauseS: TimeInterval? = nil
     var pausedAt: Date? = nil
 
     init(percent: Int, now: Date) {
@@ -91,8 +92,10 @@ struct Pace: Codable, Equatable {
     }
 
     mutating func printing(_ percent: Int, now: Date) {
+        // The last measured interval ends at the last percent change. A pause
+        // after that point belongs to the next interval, even across multiple stops.
         if let pausedAt {
-            pausedS += max(0, now.timeIntervalSince(pausedAt))
+            pendingPauseS = (pendingPauseS ?? 0) + max(0, now.timeIntervalSince(pausedAt))
             self.pausedAt = nil
         }
         guard percent > toPercent else { return }
@@ -100,6 +103,8 @@ struct Pace: Codable, Equatable {
             self = Pace(percent: percent, now: now)
             anchored = true
         }
+        pausedS += pendingPauseS ?? 0
+        pendingPauseS = nil
         toPercent = percent
         to = now
     }

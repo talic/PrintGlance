@@ -7,7 +7,6 @@ struct GlanceView: View {
     /// In `CardWindow`, not the menu bar panel. A window becomes key each time it's clicked, so there the card
     /// resets when the window opens (`CardWindow` makes a new view each time), not each time it becomes key.
     var inWindow = false
-    @State private var openAtLogin = LoginItem.isEnabled
     @State private var showHistory = false
     /// The printer clicked in the list, for this visit only. Each open starts on the menu bar's printer,
     /// or on a clicked notification's printer.
@@ -19,9 +18,10 @@ struct GlanceView: View {
                 HistoryView(
                     rows: model.historyRows,
                     now: Date(),
-                    onExport: exportHistory,
+                    onExport: { HistoryWindow.export(model) },
                     onClose: { showHistory = false },
-                    onClear: clearHistory
+                    onClear: { HistoryWindow.clear(model) },
+                    onOpen: { showHistory = false; HistoryWindow.show(model: model) }
                 )
             } else {
                 VStack(alignment: .leading, spacing: 12) {
@@ -36,8 +36,7 @@ struct GlanceView: View {
                             model.installUpdate()
                         }
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .buttonStyle(.plain)
+                        .buttonStyle(.link)
                         .accessibilityLabel(model.canInstallUpdate ? "Install PrintGlance update" : "Download PrintGlance update")
                     } else if let line = GlanceContent.updateCheckLine(model.updateCheck, available: model.availableUpdate) {
                         Text(line)
@@ -46,7 +45,7 @@ struct GlanceView: View {
                     }
                 }
                 .padding(14)
-                .frame(width: 248, alignment: .leading)
+                .frame(width: 272, alignment: .leading)
             }
         }
         .background(PanelOpened {
@@ -61,7 +60,6 @@ struct GlanceView: View {
     private func opened() {
         selectedId = model.takePendingSelection()
         showHistory = false
-        openAtLogin = LoginItem.isEnabled
         model.refreshNotificationStatus()
         model.forgetUpdateCheck()
     }
@@ -140,41 +138,16 @@ struct GlanceView: View {
             }
             Divider()
             Button("History") { showHistory = true }
-            Menu("Notifications") {
-                if model.notificationsOff {
-                    Button("Notifications Are Off…") { NSWorkspace.shared.open(GlanceContent.notificationSettingsURL) }
-                    Divider()
-                }
-                Toggle("Print Paused", isOn: $model.notifyPrefs.pause)
-                Toggle("Print Failed", isOn: $model.notifyPrefs.fail)
-                Toggle("Print Finished", isOn: $model.notifyPrefs.finish)
-                Picker(
-                    GlanceContent.finishingSoonTitle(lead: model.notifyPrefs.finishingSoonLead),
-                    selection: $model.notifyPrefs.finishingSoonLead
-                ) {
-                    ForEach(PrintNotifyPrefs.finishingSoonChoices, id: \.self) { lead in
-                        Text(GlanceContent.finishingSoonChoice(lead: lead)).tag(lead)
-                    }
-                }
-                .pickerStyle(.menu)
-                Toggle("Lost Connection", isOn: $model.notifyPrefs.offline)
-                Toggle("Low Filament", isOn: $model.notifyPrefs.lowFilament)
-                Divider()
-                Picker(
-                    GlanceContent.quietHoursTitle(model.notifyPrefs.quietWindow),
-                    selection: $model.notifyPrefs.quietWindow
-                ) {
-                    ForEach(PrintNotifyPrefs.quietHoursChoices, id: \.self) { window in
-                        Text(GlanceContent.quietHoursChoice(window)).tag(window)
-                    }
-                }
-                .pickerStyle(.menu)
-            }
-            Toggle("Open at Login", isOn: $openAtLogin)
-            Toggle(GlanceCopy.compactIconToggle, isOn: $model.compactMenuBar)
+                .keyboardShortcut("y")
+            Button("Settings…") { PreferencesWindow.show(model: model) }
+                .keyboardShortcut(",")
             Divider()
-            Button("PrintGlance \(AppUpdate.bundledVersion)") { model.checkForUpdate() }
+            Button("Check for Updates…") { model.checkForUpdate() }
                 .disabled(model.updateCheck == .checking)
+            Button("About PrintGlance") {
+                NSApp.activate()
+                NSApp.orderFrontStandardAboutPanel(nil)
+            }
             if let tag = model.availableUpdate {
                 Button(GlanceContent.downloadTitle(tag: tag)) { model.openUpdatePage() }
             }
@@ -187,36 +160,16 @@ struct GlanceView: View {
             Image(systemName: "ellipsis.circle")
                 .font(.body)
                 .foregroundStyle(.secondary)
-                .frame(width: 22, height: 22)
+                .frame(width: 24, height: 24)
                 .contentShape(Rectangle())
         }
         .menuIndicator(.hidden)
+        .accessibilityLabel("More options")
+        .help("History, settings and updates")
         .menuStyle(.borderlessButton)
         .buttonStyle(.plain)
         // A borderless menu stretches to fill the row, which pulls the icon off the trailing edge.
         .fixedSize()
-        .onChange(of: openAtLogin) { _, on in
-            guard on != LoginItem.isEnabled else { return }
-            LoginItem.setEnabled(on)
-            openAtLogin = LoginItem.isEnabled
-        }
-    }
-
-    private func exportHistory() {
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.commaSeparatedText]
-        panel.nameFieldStringValue = "printglance-history.csv"
-        panel.begin { response in
-            guard response == .OK, let url = panel.url else { return }
-            model.exportHistory(to: url)
-        }
-    }
-
-    private func clearHistory() {
-        let ended = model.historyRows.filter { !$0.isOpen }.count
-        let message = GlanceContent.clearHistoryMessage(cleared: ended, running: model.historyRows.count - ended)
-        guard SetupWindow.confirm("Clear history?", message, button: "Clear") else { return }
-        model.clearHistory()
     }
 
     /// The card's printer, or the first saved one before any printer has reported.
@@ -276,14 +229,24 @@ struct CardHeader: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(headline)
-                .font(.headline)
+                .help(headline)
+                .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
-                .truncationMode(.tail)
+                .truncationMode(.middle)
             if let subtitle {
-                Text(subtitle)
-                    .font(.subheadline)
-                    .foregroundStyle(canceled ? .secondary : stateColor(state, otherwise: .secondary))
+                HStack(spacing: 4) {
+                    if !canceled, let state, [.paused, .failed].contains(PrintState(state)) {
+                        Image(systemName: PrintState(state) == .paused ? "pause.fill" : "xmark.circle.fill")
+                            .foregroundStyle(stateColor(state, otherwise: .primary))
+                            .accessibilityHidden(true)
+                    }
+                    Text(subtitle)
+                        .fontWeight(state == "PREPARE" ? .bold : .medium)
+                        .help(subtitle)
+                }
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.primary.opacity(0.85))
                     // A long printer name gives way in the middle, so the state at the end stays.
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -305,7 +268,7 @@ struct PrinterList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            ForEach(printers, id: \.id) { p in
+            ForEach(Array(printers.enumerated()), id: \.element.id) { index, p in
                 let shown = p.id == shownId
                 Button {
                     onSelect(p.id)
@@ -315,15 +278,16 @@ struct PrinterList: View {
                             .foregroundStyle(stateColor(p, otherwise: .secondary))
                             .frame(width: 16)
                         Text(p.name)
+                            .help(p.name)
                             .lineLimit(1)
                             .truncationMode(.tail)
                         Spacer(minLength: 4)
                         Text(GlanceContent.listDetail(p))
                             .monospacedDigit()
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.primary.opacity(0.8))
                             .lineLimit(1)
                     }
-                    .font(.subheadline)
+                    .font(.system(size: 12))
                     .padding(.horizontal, 6)
                     .padding(.vertical, 4)
                     .background(
@@ -341,6 +305,8 @@ struct PrinterList: View {
                         hoveredId = nil
                     }
                 }
+                .keyboardShortcut(KeyEquivalent(Character(String(index + 1))))
+                .help("Show \(p.name) (Command-\(index + 1))")
                 .accessibilityLabel(a11y(p))
                 .accessibilityAddTraits(shown ? .isSelected : [])
                 .contextMenu {
@@ -386,18 +352,18 @@ struct PrinterDetail: View {
 
         if let hero = GlanceContent.cardHero(row, occupancyEndedAt: endedAt, now: now) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(hero)
-                    .font(.system(size: 28, weight: .semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                if let under = GlanceContent.remainingLine(row)
-                    ?? GlanceContent.tookLine(row, startedAt: startedAt, endedAt: endedAt) {
-                    Text(under)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
+                if state.isActive, GlanceContent.remainingLine(row) != nil {
+                    Text("Estimated finish").font(.system(size: 12)).foregroundStyle(.primary.opacity(0.8))
+                }
+                HStack(alignment: .lastTextBaseline, spacing: 6) {
+                    Text(hero)
+                        .font(.system(size: state == .starting ? 21 : 30, weight: .semibold))
+                        .monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+                    if let under = GlanceContent.remainingLine(row)
+                        ?? GlanceContent.tookLine(row, startedAt: startedAt, endedAt: endedAt) {
+                        Spacer(minLength: 0)
+                        Text(under).font(.system(size: 12)).monospacedDigit().fixedSize()
+                    }
                 }
             }
         }
@@ -405,7 +371,7 @@ struct PrinterDetail: View {
         // Starting: the heaters are what moves, so they come before the filament.
         if let heat = GlanceContent.heatLine(row) {
             Text(heat)
-                .font(.caption)
+                .font(.system(size: 12))
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -418,36 +384,43 @@ struct PrinterDetail: View {
                 .foregroundStyle(.secondary)
         }
 
-        if GlanceContent.showsProgress(row), let percent = row.percent {
+        if GlanceContent.showsProgress(row) {
             HStack(spacing: 8) {
-                CapsuleBar(percent: percent, tint: stateColor(row.state, otherwise: .primary), runoutAt: row.runout?.percent)
-                Text("\(percent)%")
-                    .font(.subheadline.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .frame(minWidth: 36, alignment: .trailing)
-            }
-        }
-
-        if timed {
-            metaRow(row)
-        }
-
-        if timed, let runout = row.runout {
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                if let hex = runout.color {
-                    FilamentDot(hex: hex)
+                if let percent = row.percent {
+                    Text("\(percent)%").fontWeight(.semibold)
+                    CapsuleBar(percent: percent, tint: stateColor(row.state, otherwise: .primary),
+                               runoutAt: GlanceContent.visibleForecast(row)?.percent)
                 }
+                if let layer = GlanceContent.layerLine(row) {
+                    Text(layer).fixedSize()
+                }
+            }
+            .font(.system(size: 12).monospacedDigit())
+        }
+
+        if timed, let filament = GlanceContent.activeSpool(row) {
+            HStack(spacing: 6) {
+                if let hex = row.filamentColor { FilamentDot(hex: hex) }
+                Text(filament).lineLimit(1).truncationMode(.middle).help(filament)
+            }
+            .font(.system(size: 12, weight: .medium).monospacedDigit())
+        }
+
+        if let runout = GlanceContent.visibleForecast(row) {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange).accessibilityHidden(true)
                 Text(GlanceContent.runoutLine(runout))
                     .monospacedDigit()
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .font(.caption)
-            .foregroundStyle(.orange)
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(.primary)
         }
 
         if state == .paused, let left = GlanceContent.remainingLine(row) {
-            Text(left)
-                .font(.subheadline)
+            Text("\(left) after resuming")
+                .font(.system(size: 12))
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
         }
@@ -474,7 +447,11 @@ struct PrinterDetail: View {
         }
 
         if GlanceContent.showsAMS(row) {
-            amsBlock(row)
+            let groups = GlanceContent.amsGroups(row)
+            if !groups.isEmpty {
+                InventoryView(row: row, groups: groups)
+                    .id(InventoryKey(row: row))
+            }
         }
     }
 
@@ -491,7 +468,7 @@ struct PrinterDetail: View {
                 ForEach(Array(lines.enumerated()), id: \.element.code) { i, line in
                     if let reason = line.reason {
                         Text(reason)
-                            .font(.subheadline)
+                            .font(.system(size: i == 0 ? 15 : 13, weight: .semibold))
                             .foregroundStyle(.primary)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.top, i == 0 ? 0 : 6)
@@ -499,7 +476,7 @@ struct PrinterDetail: View {
                     HStack(spacing: 6) {
                         Text("Error \(line.code)")
                             .monospacedDigit()
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.primary.opacity(0.8))
                             .lineLimit(1)
                         Spacer(minLength: 4)
                         Button("Look up") { GlanceModel.openLookup(code: line.code, serial: row.id) }
@@ -512,76 +489,83 @@ struct PrinterDetail: View {
         }
     }
 
-    @ViewBuilder
-    private func amsBlock(_ row: Printer) -> some View {
-        let groups = GlanceContent.amsGroups(row)
-        if !groups.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach(groups.indices, id: \.self) { i in
-                    VStack(alignment: .leading, spacing: 4) {
-                        if groups[i].title != nil {
-                            amsHeader(groups[i])
-                                .fontWeight(.medium)
-                                .monospacedDigit()
-                        }
-                        ForEach(groups[i].trays) { tray in
-                            let empty = GlanceContent.isEmptySlot(tray)
-                            HStack(spacing: 6) {
-                                if empty {
-                                    // No dot, which a white spool's outlined dot would look like; the
-                                    // space keeps the slot's name in line with the others.
-                                    Color.clear.frame(width: 8, height: 8)
-                                } else if let hex = tray.color {
-                                    FilamentDot(hex: hex)
+}
+
+// Re-evaluate the open unit on a printer, job, state, or fault change. Routine telemetry keeps the choice.
+private struct InventoryKey: Hashable {
+    let id: String
+    let job: String?
+    let state: String
+    let slot: String?
+
+    init(row: Printer) {
+        id = row.id
+        job = row.jobId
+        state = row.state
+        slot = GlanceContent.runoutSlot(row)
+    }
+}
+
+private struct InventoryView: View {
+    var row: Printer
+    var groups: [AMSGroup]
+    @State private var overrides: [String: Bool] = [:]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(groups.indices, id: \.self) { index in
+                let group = groups[index]
+                let unit = group.trays.first?.unit ?? "External"
+                let title = GlanceContent.inventoryTitle(group)
+                let open = overrides[unit] ?? GlanceContent.inventoryExpanded(group, row: row, count: groups.count)
+                Button {
+                    if groups.count > 2, !open {
+                        for other in groups { overrides[other.trays.first?.unit ?? "External"] = false }
+                    }
+                    overrides[unit] = !open
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: open ? "chevron.down" : "chevron.right").frame(width: 11)
+                        Text(title).fontWeight(.medium)
+                        if group.humid { Image(systemName: "humidity.fill").foregroundStyle(.orange) }
+                        Spacer()
+                    }
+                    .frame(minHeight: 20).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(title)
+                .accessibilityValue(open ? "Expanded" : "Collapsed")
+                if open {
+                    ForEach(group.trays) { tray in
+                        let label = tray.label ?? tray.id
+                        let active = GlanceContent.slotInUse(tray, row: row)
+                        let value = GlanceContent.spoolValue(tray, row: row)
+                        let low = GlanceContent.spoolIsLow(tray)
+                        HStack(spacing: 6) {
+                            Group {
+                                if let hex = tray.color { FilamentDot(hex: hex) }
+                                else { Color.clear }
+                            }.frame(width: 10, height: 10)
+                            Text(label).fontWeight(active ? .bold : .medium)
+                            if let name = tray.name { Text(name).lineLimit(1).truncationMode(.middle) }
+                            if GlanceContent.isEmptySlot(tray), value == nil { Text("Empty") }
+                            Spacer(minLength: 0)
+                            if active { Text("In use").font(.caption) }
+                            if let value {
+                                if low || value == "Runout" {
+                                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                                 }
-                                Text(GlanceContent.trayLine(tray))
-                                    .monospacedDigit()
-                                    .lineLimit(1)
-                                    .truncationMode(.tail)
-                                    .foregroundStyle(empty ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.secondary))
+                                Text(value).monospacedDigit().fontWeight(low ? .semibold : .regular)
                             }
                         }
+                        .foregroundStyle(.primary.opacity(active ? 1 : 0.82))
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(GlanceContent.displayedTray(tray, row: row) + (active ? ", in use" : ""))
                     }
                 }
             }
-            .font(.caption)
-            .foregroundStyle(.secondary)
         }
-    }
-
-    /// "AMS A · Humid", with a humid AMS's humidity in orange.
-    private func amsHeader(_ group: AMSGroup) -> Text {
-        guard group.humid, let title = group.title, let humidity = group.humidity else {
-            return Text(group.header ?? "")
-        }
-        return Text("\(title) · \(Text(humidity).foregroundStyle(.orange))")
-    }
-
-    @ViewBuilder
-    private func metaRow(_ row: Printer) -> some View {
-        let layer = GlanceContent.showsProgress(row) ? GlanceContent.layerLine(row) : nil
-        let fil = GlanceContent.filamentLine(row)
-        if layer != nil || fil != nil {
-            HStack(alignment: .firstTextBaseline) {
-                if let layer {
-                    Text(layer).monospacedDigit()
-                    Spacer(minLength: 8)
-                }
-                if let fil {
-                    HStack(spacing: 4) {
-                        if let hex = row.filamentColor {
-                            FilamentDot(hex: hex)
-                        }
-                        Text(fil)
-                            .monospacedDigit()
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                    }
-                }
-            }
-            .font(.caption)
-            .foregroundStyle(.secondary)
-        }
+        .font(.system(size: 12))
     }
 }
 
@@ -631,80 +615,178 @@ private struct FilamentDot: View {
     }
 }
 
+@MainActor
+private enum HistoryWindow {
+    private static var window: NSWindow?
+
+    static func show(model: GlanceModel) {
+        let panel = window ?? NSWindow(contentViewController: NSHostingController(rootView: HistoryPanel(model: model)))
+        window = panel
+        panel.title = "Print History"
+        panel.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+        panel.isReleasedWhenClosed = false
+        if !panel.isVisible { panel.center() }
+        NSApp.activate()
+        panel.makeKeyAndOrderFront(nil)
+    }
+
+    private struct HistoryPanel: View {
+        @ObservedObject var model: GlanceModel
+        var body: some View {
+            HistoryView(rows: model.historyRows, now: Date(), onExport: { HistoryWindow.export(model) },
+                        onClose: { HistoryWindow.window?.close() }, onClear: { HistoryWindow.clear(model) },
+                        standalone: true)
+                .frame(minWidth: 460, idealWidth: 570, minHeight: 340, idealHeight: 540)
+        }
+    }
+
+    static func export(_ model: GlanceModel) {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.commaSeparatedText]
+        panel.nameFieldStringValue = "printglance-history.csv"
+        panel.begin { response in
+            guard response == .OK, let url = panel.url else { return }
+            model.exportHistory(to: url)
+        }
+    }
+
+    static func clear(_ model: GlanceModel) {
+        let ended = model.historyRows.filter { !$0.isOpen }.count
+        let message = GlanceContent.clearHistoryMessage(cleared: ended, running: model.historyRows.count - ended)
+        guard SetupWindow.confirm("Clear history?", message, button: "Clear") else { return }
+        model.clearHistory()
+    }
+
+}
+
 struct HistoryView: View {
     var rows: [JobLogRow]
     var now: Date
     var onExport: () -> Void
     var onClose: () -> Void
     var onClear: () -> Void = {}
+    var onOpen: (() -> Void)? = nil
+    var standalone = false
+    @State private var printer: String?
+    @State private var outcome: String?
+    @State private var expanded: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 4) {
-                Button(action: onClose) {
-                    Image(systemName: "chevron.left")
-                        .frame(width: 16, height: 22)
-                        .contentShape(Rectangle())
+        let printers = GlanceContent.historyPrinters(rows)
+        let days = GlanceContent.historyDays(rows, printer: printer, outcome: outcome, now: now)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                if !standalone {
+                    Button(action: onClose) {
+                        Image(systemName: "chevron.left").frame(width: 22, height: 22).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Back")
+                    .help("Back to printer (Esc)")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Back")
-                Text("History")
-                    .font(.headline)
+                Text("History").font(.headline)
                 Spacer()
+                if let onOpen {
+                    Button(action: onOpen) { Image(systemName: "arrow.up.right.square") }
+                        .accessibilityLabel("Open History in Window")
+                        .help("Open History in Window")
+                }
                 Button("Export CSV", action: onExport)
                     .disabled(rows.isEmpty)
+                    .help("Export all prints, including hidden rows")
             }
             if rows.isEmpty {
                 Text("No prints on this Mac yet.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
             } else {
+                HStack {
+                    if printers.count > 1 {
+                        Picker("Printer", selection: $printer) {
+                            Text("All printers").tag(nil as String?)
+                            ForEach(printers, id: \.serial) { p in Text(p.name).tag(Optional(p.serial)) }
+                        }
+                        .labelsHidden()
+                    }
+                    Picker("Outcome", selection: $outcome) {
+                        Text("All outcomes").tag(nil as String?)
+                        ForEach(["Printing", "Finished", "Failed", "Canceled"], id: \.self) { word in
+                            Text(word).tag(Optional(word))
+                        }
+                    }
+                    .labelsHidden()
+                    if printer != nil || outcome != nil {
+                        Button("Reset") { printer = nil; outcome = nil }
+                    }
+                }
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 8) {
-                        ForEach(rows) { row in
-                            historyRow(row)
+                        if days.isEmpty { Text("No matching prints.").foregroundStyle(.secondary) }
+                        ForEach(days) { day in
+                            Text(day.title).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                                .accessibilityAddTraits(.isHeader)
+                            ForEach(day.rows) { row in
+                                historyRow(row, manyPrinters: printers.count > 1)
+                                Divider()
+                            }
                         }
                     }
                 }
-                .frame(maxHeight: 360)
-                // Only ended prints are cleared, so a lone print in progress offers nothing to clear.
+                .frame(maxHeight: standalone ? .infinity : 340)
                 if rows.contains(where: { !$0.isOpen }) {
-                    Button("Clear History…", action: onClear)
+                    HStack {
+                        Button("Clear History…", role: .destructive, action: onClear)
+                            .buttonStyle(.borderless)
+                        Spacer()
+                        if printer != nil || outcome != nil {
+                            Text("Filters don’t affect export or clear.").font(.caption)
+                        }
+                    }
                 }
             }
         }
         .padding(14)
-        .frame(width: 248, alignment: .leading)
+        .frame(width: standalone ? nil : 428, alignment: .leading)
+        .frame(maxWidth: standalone ? .infinity : nil, maxHeight: standalone ? .infinity : nil, alignment: .topLeading)
         .onExitCommand(perform: onClose)
+        .onChange(of: printers.map(\.serial)) { _, ids in
+            if let printer, !ids.contains(printer) { self.printer = nil }
+            if ids.isEmpty { outcome = nil }
+        }
     }
 
-    private func historyRow(_ row: JobLogRow) -> some View {
-        let manyPrinters = Set(rows.map(\.serial)).count > 1
+    private func historyRow(_ row: JobLogRow, manyPrinters: Bool) -> some View {
+        let title = GlanceContent.historyTitle(row)
         let caption = GlanceContent.historyCaptionParts(row, showPrinter: manyPrinters, now: now)
-        let outcome = Text(caption.outcome)
-        return VStack(alignment: .leading, spacing: 1) {
-            Text(GlanceContent.historyTitle(row))
-                .font(.subheadline)
-                .lineLimit(1)
-                .truncationMode(.tail)
-            // Only the outcome word is tinted.
-            Text("\(Text(caption.lead))\(GlanceContent.historyFailed(row) ? outcome.foregroundStyle(.red) : outcome)")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-            ForEach(GlanceContent.historyNotes(row), id: \.self) { note in
-                Text(note)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
+        let notes = GlanceContent.historyNotes(row)
+        let open = expanded == row.id
+        return VStack(alignment: .leading, spacing: 5) {
+            Button { expanded = open ? nil : row.id } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Image(systemName: open ? "chevron.down" : "chevron.right").font(.caption).frame(width: 12).accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(title).fontWeight(.medium).lineLimit(open ? nil : 1).truncationMode(.middle)
+                        Text(GlanceContent.historySummary(row, showPrinter: manyPrinters)).monospacedDigit().foregroundStyle(.primary.opacity(0.78))
+                        ForEach(notes, id: \.self) { note in Text(note).lineLimit(open ? nil : 2) }
+                    }
+                    Spacer(minLength: 6)
+                    Text(caption.outcome).fontWeight(.medium)
+                        .foregroundStyle(GlanceContent.historyFailed(row) ? Color.red : Color.primary)
+                        .fixedSize()
+                }
+                .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(([title + ", " + caption.lead + caption.outcome] + notes).joined(separator: ". "))
+            .accessibilityValue(open ? "Expanded" : "Collapsed")
+            .accessibilityHint("Show or hide print details.")
+            if open {
+                ForEach(GlanceContent.historyDetails(row), id: \.self) { line in
+                    Text(line).textSelection(.enabled).padding(.leading, 20)
+                }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
+        .font(.subheadline)
     }
 }
 
@@ -739,7 +821,7 @@ struct CapsuleBar: View {
                 }
             }
         }
-        .frame(height: 4)
+        .frame(height: 5)
         .transaction { $0.animation = nil }
     }
 }
@@ -750,6 +832,7 @@ struct StripLabel: View {
     var body: some View {
         HStack(spacing: 4) {
             Image(systemName: strip.systemImage)
+            if strip.attention { Image(systemName: "exclamationmark.triangle.fill").font(.caption) }
             if !strip.title.isEmpty {
                 Text(strip.title).monospacedDigit()
             }

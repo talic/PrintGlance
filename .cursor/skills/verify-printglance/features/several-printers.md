@@ -11,7 +11,7 @@ Several printers lists each saved printer under the card. The card opens on the 
 ## How to get to it (user POV)
 
 - Save two printers from Add Printer. Click the printer icon. The card is the printer finishing soonest, and both printers are rows under it.
-- Click the other printer's row. The card shows that printer.
+- Click the other printer's row or use Command with its number (1 to 4). The card shows that printer. A triangle on the menu bar warns of a problem on another printer.
 - With one printer, the card has no list.
 
 ## Driving it with Screen
@@ -23,7 +23,7 @@ Preconditions:
 
 - **Two printers, then switch.** Run `.cursor/skills/verify-printglance/verify-printglance.sh drive several-printers`. `PanelScreenTests/testPrintingCardWithTheListAndSwitchingPrinters` exits 0. Before the press, the card starts with Benchy, Printing. After the press on the P1S row, the card starts with Gears, Printing, and the focused serial is the P1S serial the test saves.
 - **Row labels.** Run `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test --filter 'CardScreenTests/testPrinterListRowsSayStateAndProgress$'`. The controls are named `X2D, Printing, 52 percent, finish 16:25`, `P1S, Paused, 52 percent`, and `A1 mini, Idle`. Pressing the P1S row selects `p1s`.
-- **One printer.** Run `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test --filter 'PanelScreenTests/testOnePrinterHasNoList$'`. The text is X2D, Idle, and the only control is More.
+- **One printer.** Run `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test --filter 'PanelScreenTests/testOnePrinterHasNoList$'`. The text is X2D, Idle, and the only control is the More menu. Its accessibility name can be More options or More, depending on macOS.
 
 ## Gotchas
 

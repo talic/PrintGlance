@@ -56,7 +56,7 @@ final class RunoutTrackerTests: XCTestCase {
         // 30.5% more at 288 s a percent is 8784 s: 16:39:44, rounded to 16:40.
         XCTAssertEqual(r.at, "16:40")
         XCTAssertEqual(r.tray, "A2")
-        XCTAssertEqual(GlanceContent.runoutLine(r), "PLA Matte in A2 runs out around 16:40.")
+        XCTAssertEqual(GlanceContent.runoutLine(r), "PLA Matte in A2 may run out around 16:40.")
     }
 
     func testReachesOnlyTwiceWhatItMeasured() {
@@ -159,7 +159,7 @@ final class RunoutTrackerTests: XCTestCase {
 
         let paused = try XCTUnwrap(observe(&t, row(30, 13, state: "PAUSE")))
         XCTAssertNil(paused.at)
-        XCTAssertEqual(GlanceContent.runoutLine(paused), "PLA Matte in A2 runs out at about \(paused.percent)%.")
+        XCTAssertEqual(GlanceContent.runoutLine(paused), "PLA Matte in A2 may run out at about \(paused.percent)%.")
         XCTAssertEqual(observe(&t, row(30, 15))?.percent, 60, "a paused reading adds nothing")
     }
 
@@ -169,7 +169,7 @@ final class RunoutTrackerTests: XCTestCase {
         let other = AMSTray(id: "3", name: "PLA Matte", remain: nil, color: "000000FF", label: "A4", unit: "A")
         let r = try XCTUnwrap(steady(1...30, &t, extra: [other, twin]))
         XCTAssertEqual(r.backup, "A3")
-        XCTAssertEqual(GlanceContent.runoutLine(r), "PLA Matte in A2 runs out around 16:40. AMS may switch to A3.")
+        XCTAssertEqual(GlanceContent.runoutLine(r), "PLA Matte in A2 may run out around 16:40. Matching filament in A3.")
     }
 
     func testNewJobFinishAndNotifyOnce() throws {

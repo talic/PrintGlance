@@ -109,6 +109,6 @@ enum Rows {
             PrinterDetail(row: row, endedAt: endedAt, startedAt: startedAt, now: now, disconnectReason: reason, onUpdateCode: onUpdateCode)
         }
         .padding(14)
-        .frame(width: 248, alignment: .leading)
+        .frame(width: 272, alignment: .leading)
     }
 }

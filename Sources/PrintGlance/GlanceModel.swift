@@ -51,11 +51,21 @@ final class GlanceModel: ObservableObject {
             notify.prefs = notifyPrefs
             notifyPrefs.save(defaults)
             withdrawTurnedOff(was: oldValue)
+            let moved = oldValue.comingOffLead != notifyPrefs.comingOffLead || oldValue.quietWindow != notifyPrefs.quietWindow
+            if oldValue.comingOff, notifyPrefs.comingOff, moved, case let .doc(doc) = content.result {
+                updateReminders(doc.printers, now: Date())
+            }
         }
     }
-    /// Compact Menu Bar Icon: the menu bar shows the state icon alone, without the percent and finish time.
-    @Published var compactMenuBar: Bool {
-        didSet { defaults.set(compactMenuBar, forKey: Self.compactMenuBarKey) }
+    @Published var menuMode: MenuBarMode {
+        didSet {
+            defaults.set(menuMode.rawValue, forKey: "pg.menuBar.mode")
+            defaults.set(compactMenuBar, forKey: Self.compactMenuBarKey)
+        }
+    }
+    var compactMenuBar: Bool {
+        get { menuMode == .compact }
+        set { menuMode = newValue ? .compact : .detailed }
     }
     /// The user turned PrintGlance's notifications off in System Settings.
     @Published private(set) var notificationsOff = false
@@ -164,7 +174,8 @@ final class GlanceModel: ObservableObject {
         let prefs = PrintNotifyPrefs.load(defaults)
         self.settings = settings
         self.notifyPrefs = prefs
-        self.compactMenuBar = defaults.bool(forKey: Self.compactMenuBarKey)
+        self.menuMode = defaults.string(forKey: "pg.menuBar.mode").flatMap(MenuBarMode.init(rawValue:))
+            ?? (defaults.bool(forKey: Self.compactMenuBarKey) ? .compact : .detailed)
         self.notify = PrintNotify(prefs: prefs)
         PrintNotify.forgetStamps(defaults)
         self.jobLogURL = jobLogURL
@@ -238,14 +249,14 @@ final class GlanceModel: ObservableObject {
     }
 
     var strip: StripPresentation {
-        GlanceContent.menuBarStrip(
+        GlanceContent.menuPresentation(
             GlanceContent.strip(
                 content.result,
                 occupancyEndedAt: occupancyEndedAt,
                 now: occupancyNow,
                 feedDownReason: feedDownReason
             ),
-            compact: compactMenuBar
+            result: content.result, mode: menuMode
         )
     }
 
@@ -291,6 +302,9 @@ final class GlanceModel: ObservableObject {
         // Bambu's descriptions for codes without a reason of ours. A tenth of a second or so, usually done before
         // the first printer answers; until then a code without one of our reasons shows as "Error <code>".
         Task.detached(priority: .utility) { GlanceContent.bambuWords.set(BambuCodeList.read(folders: BambuCodeList.folders)) }
+        presentNotificationCard = { [weak self] in
+            if let self { CardWindow.show(model: self, resetSelection: true) }
+        }
         notifyPresenter.model = self
         UNUserNotificationCenter.current().delegate = notifyPresenter
         notifier.setCategories([Self.lookUpCategory()])
@@ -367,8 +381,12 @@ final class GlanceModel: ObservableObject {
         pendingSelection.take()
     }
 
+    var presentNotificationCard: (() -> Void)?
+
     func notificationClicked(serial: String) {
+        guard settings.printers.contains(where: { $0.serial == serial }) else { return }
         pendingSelection.serial = serial
+        presentNotificationCard?()
     }
 
     /// A notice's Look Up button, like the card's Look up. The next panel open shows that printer, as a click would.
@@ -814,17 +832,15 @@ final class GlanceModel: ObservableObject {
                     doc.printers[i].codeRejected = true
                 }
             }
-            // First, so everything after it sees when the printer should really report Finished.
             let lateBefore = overrun.late
+            let runoutBefore = runout
             for i in doc.printers.indices {
+                // Unloading adds to the finish time, not the time spent feeding filament.
+                doc.printers[i].runout = runout.observe(doc.printers[i], now: now)
                 overrun.observe(&doc.printers[i], now: now)
             }
             if overrun.late != lateBefore {
                 overrun.save(defaults)
-            }
-            let runoutBefore = runout
-            for i in doc.printers.indices {
-                doc.printers[i].runout = runout.observe(doc.printers[i], now: now)
             }
             let rowsBefore = jobLog.rows
             jobLog.observe(printers: doc.printers, now: now)
@@ -833,23 +849,17 @@ final class GlanceModel: ObservableObject {
                 historyRows = jobLog.recent(JobLog.cap)
             }
             writePrinterFile(doc, snaps, now: now)
-            let comingOffBefore = comingOff
-            for row in doc.printers {
-                if let action = comingOff.consider(printer: row, prefs: notifyPrefs, now: now) {
-                    deliverComingOff(action, serial: row.id)
-                }
-            }
-            if comingOff != comingOffBefore {
-                comingOff.save(defaults)
-            }
+            updateReminders(doc.printers, now: now)
             apply(GlanceContent(result: .doc(doc)), now: now)
             syncOccupancyClock()
             let filamentBefore = filament
-            for row in doc.printers where notifyPrefs.lowFilament {
+            for row in doc.printers {
+                if [.finished, .failed, .idle].contains(row.printState) { filament.forget(row.id) }
+                guard notifyPrefs.lowFilament else { continue }
                 if let notice = filament.consider(row) {
                     post(id: notice.identifier, title: notice.title, subtitle: notice.subtitle, body: notice.body, serial: row.id)
                 }
-                if let r = row.runout, runout.shouldNotify(serial: row.id, runout: r) {
+                if row.printState == .printing, let r = row.runout, runout.shouldNotify(serial: row.id, runout: r) {
                     post(
                         id: "runout.\(row.id).\(row.jobId ?? "").\(r.tray ?? "")",
                         title: "\(row.name) may run out of filament",
@@ -997,11 +1007,15 @@ final class GlanceModel: ObservableObject {
                 log("skipped lost connection alert \(alert.serial): this Mac's network")
                 continue
             }
+            // A previous job's duration must never stand in for an unobserved finish.
+            let duration = alert.kind == .finish ? historyRows.first {
+                $0.serial == alert.serial && $0.endedAt == now && $0.outcome == JobLog.outcomeOK
+            }?.duration : nil
             post(
                 id: alert.identifier,
                 title: alert.title,
                 subtitle: alert.subtitle,
-                body: alert.body,
+                body: GlanceContent.finishMessage(duration: duration) ?? alert.body,
                 serial: alert.serial,
                 code: alert.code,
                 trigger: finishTrigger(alert, now: now)
@@ -1014,9 +1028,20 @@ final class GlanceModel: ObservableObject {
         return UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
     }
 
+    private func updateReminders(_ rows: [Printer], now: Date) {
+        let before = comingOff
+        for row in rows {
+            if let action = comingOff.consider(printer: row, prefs: notifyPrefs, now: now) {
+                deliverComingOff(action, serial: row.id)
+            }
+        }
+        if comingOff != before { comingOff.save(defaults) }
+    }
+
     private func deliverComingOff(_ action: ComingOffAction, serial: String) {
         if !action.cancelIds.isEmpty {
             notifier.removePending(action.cancelIds)
+            notifier.removeDelivered(action.cancelIds)
         }
         guard action.immediate || action.interval != nil else { return }
         let trigger: UNNotificationTrigger?

@@ -167,7 +167,7 @@ final class PrintDocTests: XCTestCase {
         XCTAssertEqual(kind(nil), .awaitingState, "connected, but no state")
         XCTAssertEqual(GlanceContent.strip(row: row).systemImage, "wifi.slash", "something to look at")
         XCTAssertEqual(GlanceContent.strip(row: row).accessibilityLabel, "X2D, offline")
-        XCTAssertEqual(GlanceContent.listDetail(row), "Offline")
+        XCTAssertEqual(GlanceContent.listDetail(row), "Awaiting status")
         row.awaitingState = nil
 
         XCTAssertEqual(GlanceContent.strip(row: row).systemImage, "powersleep")
@@ -299,7 +299,7 @@ final class PrintDocTests: XCTestCase {
 
         XCTAssertEqual(
             ["RUNNING", "PREPARE", "PAUSE", "FINISH", "FAILED", "IDLE", "OFFLINE"].filter { GlanceContent.showsAMS(with($0)) },
-            ["PAUSE", "FINISH", "FAILED", "IDLE"]
+            ["RUNNING", "PREPARE", "PAUSE", "FINISH", "FAILED", "IDLE"]
         )
         XCTAssertEqual(
             ["RUNNING", "PREPARE", "PAUSE", "FINISH", "FAILED", "IDLE", "OFFLINE"].filter { GlanceContent.showsProgress(with($0)) },

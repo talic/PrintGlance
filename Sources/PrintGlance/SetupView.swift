@@ -32,6 +32,7 @@ final class SetupFlow: ObservableObject {
     @Published var openAtLogin = true
     @Published var loginNeedsApproval = false
     var dismiss: () -> Void = {}
+    var preview: StripPresentation? { model?.strip }
     private weak var model: GlanceModel?
     private let discover: @Sendable () async -> [PrinterDiscovery.Hit]
     private var scanTask: Task<Void, Never>?
@@ -89,10 +90,15 @@ final class SetupFlow: ObservableObject {
             found = hits
             scanning = false
             if hits.isEmpty { manual = true }
+            let new = hits.filter { !$0.serial.isEmpty && !isAdded($0) }
+            if new.count == 1, draft.trimmed.serial.isEmpty, draft.trimmed.ip.isEmpty, phase == .form {
+                pick(new[0])
+            }
         }
     }
 
     func pick(_ hit: PrinterDiscovery.Hit) {
+        if !draft.trimmed.serial.isEmpty, !isSelected(hit) { draft.accessCode = "" }
         draft.ip = hit.ip
         draft.serial = hit.serial
         // Keep a name the user typed; replace one an earlier pick filled in.
@@ -238,6 +244,8 @@ final class SetupFlow: ObservableObject {
 
 struct SetupView: View {
     @ObservedObject var flow: SetupFlow
+    @State private var revealing = false
+    @FocusState private var codeFocused: Bool
 
     var body: some View {
         Group {
@@ -307,6 +315,12 @@ struct SetupView: View {
                 .font(.headline)
             Text("PrintGlance is in your menu bar. Click it to see your print.")
                 .fixedSize(horizontal: false, vertical: true)
+            if let preview = flow.preview {
+                StripLabel(strip: preview)
+                    .padding(.horizontal, 10).padding(.vertical, 4)
+                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+                    .accessibilityLabel("Menu bar preview, " + preview.accessibilityLabel)
+            }
             Text(GlanceCopy.keepIconInView)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -363,7 +377,12 @@ struct SetupView: View {
             if flow.manual {
                 VStack(alignment: .leading, spacing: 8) {
                     field("IP address", $flow.draft.ip)
-                    field("Serial number", $flow.draft.serial)
+                    field("Serial number", Binding(get: { flow.draft.serial }, set: { value in
+                        if !flow.draft.serial.isEmpty, PrinterSettings.normalizedSerial(value) != PrinterSettings.normalizedSerial(flow.draft.serial) {
+                            flow.draft.accessCode = ""
+                        }
+                        flow.draft.serial = value
+                    }))
                 }
                 .padding(.top, 2)
             }
@@ -431,7 +450,33 @@ struct SetupView: View {
 
     @ViewBuilder
     private var accessCode: some View {
-        field("Access code", $flow.draft.accessCode, monospaced: true)
+        HStack(spacing: 8) {
+            Text("Access code").frame(width: Self.labelWidth, alignment: .trailing).accessibilityHidden(true)
+            Group {
+                if revealing {
+                    TextField("Access code", text: $flow.draft.accessCode)
+                } else {
+                    SecureField("Access code", text: $flow.draft.accessCode)
+                }
+            }
+            .labelsHidden()
+            .accessibilityLabel("Access code")
+            .textFieldStyle(.roundedBorder)
+            .font(.body.monospaced())
+            .autocorrectionDisabled()
+            .focused($codeFocused)
+            Button {
+                revealing.toggle()
+                codeFocused = true
+            } label: {
+                Image(systemName: revealing ? "eye.slash" : "eye")
+            }
+            .accessibilityLabel(revealing ? "Hide access code" : "Show access code")
+        }
+        .onChange(of: flow.draft.serial) {
+            revealing = false
+            if !flow.manual, !flow.draft.serial.isEmpty { codeFocused = true }
+        }
         if let hint = PrinterSettings.codeHint(flow.draft.accessCode) {
             Text(hint)
                 .font(.caption)
