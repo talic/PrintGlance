@@ -84,7 +84,7 @@ struct GlanceView: View {
                     onUpdateCode: codeRejected(row.id) ? { openEdit(serial: row.id) } : nil
                 )
             } else {
-                emptyText
+                placeholderText
             }
             if doc.printers.count > 1 {
                 Divider()
@@ -102,7 +102,7 @@ struct GlanceView: View {
         } else if case .needsSetup = model.content.result {
             Button("Add Printer") { SetupWindow.showIfNeeded(model: model) }
         } else {
-            emptyText
+            placeholderText
             if case .feedDown = model.content.result,
                let serial = model.settings.printers.map(\.serial).first(where: codeRejected) {
                 Button("Update Access Code…") { openEdit(serial: serial) }
@@ -110,11 +110,14 @@ struct GlanceView: View {
         }
     }
 
-    private var emptyText: some View {
-        Text(emptyDetail)
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
+    @ViewBuilder
+    private var placeholderText: some View {
+        if let detail = GlanceContent.placeholderDetail(model.content.result, feedDownReason: model.feedDownReason) {
+            Text(detail)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private func codeRejected(_ serial: String) -> Bool {
@@ -189,33 +192,12 @@ struct GlanceView: View {
     }
 
     private var headline: String {
-        if let row = cardRow {
-            return GlanceContent.headline(row)
-        }
-        switch model.content.result {
-        case .feedDown: return "Can't reach printer"
-        case .needsSetup: return "Add your printer"
-        case .connecting: return "Connecting"
-        case .doc: return "No printer"
-        }
+        cardRow.map(GlanceContent.headline) ?? GlanceContent.placeholderHeadline(model.content.result)
     }
 
     private var subtitle: String? {
         guard case let .doc(doc) = model.content.result, let row = cardRow else { return nil }
         return GlanceContent.subtitle(row, namingPrinter: doc.printers.count > 1)
-    }
-
-    private var emptyDetail: String {
-        switch model.content.result {
-        case .feedDown:
-            return GlanceCopy.offlineDetail(nil, reason: model.feedDownReason)
-        case .needsSetup:
-            return ""
-        case .connecting:
-            return "Connecting to the printer."
-        case .doc:
-            return "No printer"
-        }
     }
 }
 
@@ -307,7 +289,7 @@ struct PrinterList: View {
                 }
                 .keyboardShortcut(KeyEquivalent(Character(String(index + 1))))
                 .help("Show \(p.name) (Command-\(index + 1))")
-                .accessibilityLabel(a11y(p))
+                .accessibilityLabel(GlanceContent.listAccessibilityLabel(p))
                 .accessibilityAddTraits(shown ? .isSelected : [])
                 .contextMenu {
                     Button("Edit…") { onEdit(p.id) }
@@ -316,17 +298,6 @@ struct PrinterList: View {
             }
         }
         .padding(.horizontal, -6)
-    }
-
-    private func a11y(_ row: Printer) -> String {
-        var parts = [row.name, GlanceContent.stateWord(row)]
-        if let pct = row.percent, row.printState.isTimed {
-            parts.append("\(pct) percent")
-        }
-        if row.printState.isActive, let eta = row.eta, !eta.isEmpty {
-            parts.append("finish \(eta)")
-        }
-        return parts.joined(separator: ", ")
     }
 }
 

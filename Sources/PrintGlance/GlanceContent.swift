@@ -371,6 +371,17 @@ struct GlanceContent: Equatable, Sendable {
         return "\(pct)% · \(eta)"
     }
 
+    /// Read the same progress as the menu bar, plus the list's runout slot or connection problem.
+    static func listAccessibilityLabel(_ row: Printer) -> String {
+        let label = a11y(row)
+        if let slot = runoutSlot(row) { return "\(label), \(slot) is out of filament" }
+        if row.printState == .offline {
+            let reason = listDetail(row)
+            if reason != stateWord(row) { return "\(label), \(reason.lowercased())" }
+        }
+        return label
+    }
+
     /// The job name while there is a job to talk about (offline: the last known state); otherwise the printer name.
     static func headline(_ row: Printer) -> String {
         let st = row.printState == .offline ? row.lastPrintState : row.printState
@@ -378,6 +389,25 @@ struct GlanceContent: Equatable, Sendable {
               let job = row.job, !job.isEmpty
         else { return row.name }
         return job
+    }
+
+    /// The card's headline before there is a printer row to show.
+    static func placeholderHeadline(_ result: FeedResult) -> String {
+        switch result {
+        case .feedDown: "Can't reach printer"
+        case .needsSetup: "Add your printer"
+        case .connecting: "Connecting"
+        case .doc: "No printer"
+        }
+    }
+
+    /// Setup offers Add Printer instead of a detail line. An empty document needs only its headline.
+    static func placeholderDetail(_ result: FeedResult, feedDownReason: String?) -> String? {
+        switch result {
+        case .feedDown: GlanceCopy.offlineDetail(nil, reason: feedDownReason)
+        case .connecting: "Connecting to the printer."
+        case .needsSetup, .doc: nil
+        }
     }
 
     /// What we last knew about an offline printer, newest fact first.

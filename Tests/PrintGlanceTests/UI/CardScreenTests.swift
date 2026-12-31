@@ -256,11 +256,12 @@ final class CardScreenTests: XCTestCase {
             onRemove: { _ in }
         ).frame(width: 220))
         XCTAssertEqual(s.controls.map(\.label), [
-            "X2D, Printing, 52 percent, finish 16:25",
-            "P1S, Paused, 52 percent",
-            "A1 mini, Idle",
+            "X2D, printing, 52 percent, finish 16:25, layer 18 / 29",
+            "P1S, paused, 52 percent, layer 18 / 29, A1 is out of filament",
+            "A1 mini, idle",
         ])
-        try s.press("P1S, Paused, 52 percent")
+        XCTAssertEqual(s.controls.first?.label, GlanceContent.strip(row: Rows.printing()).accessibilityLabel, "the menu bar's sentence")
+        try s.press("P1S, paused, 52 percent, layer 18 / 29, A1 is out of filament")
         XCTAssertEqual(selected, ["p1s"])
     }
 
@@ -278,7 +279,7 @@ final class CardScreenTests: XCTestCase {
             onRemove: { _ in }
         ).frame(width: 220))
         assertReadsWell(s)
-        XCTAssertEqual(s.controls.map(\.label), ["X2D, Canceled", "P1S, Offline"])
+        XCTAssertEqual(s.controls.map(\.label), ["X2D, canceled, 37 percent", "P1S, offline"], "how far a canceled print got, as in the menu bar")
     }
 }
 
