@@ -73,7 +73,7 @@ The **Add Printer** window opens the first time you open PrintGlance, and whenev
 
 PrintGlance waits for the printer to answer. When the window shows **Connected**, the printer is set up. After your first printer, the window says PrintGlance is in your menu bar and offers **Open at login**, which starts turned on. Click **Done**. When macOS asks to send notifications, click **Allow**.
 
-If your printer is not in the list, click **Search Again**. If it still does not appear, click **Printer not listed?** under the list, then type the IP address and serial number from the printer.
+If your printer is not in the list, click **Search Again**. Automatic discovery only lists printers that reply from the same local IPv4 address they report. Networks that forward replies or use public addresses may hide your printer. If it still does not appear, click **Printer not listed?** under the list, then type the IP address and serial number from the printer.
 
 If the printer does not connect, the window says why, such as **The access code was rejected.** Fix the entry and click **Try Again**. To leave without adding the printer, click **Cancel**.
 
@@ -203,7 +203,7 @@ You do not need **LAN Only Mode** or **Developer Mode**. PrintGlance only reads 
 
 The `iOS` folder has a small iPhone app with a Home Screen and Lock Screen widget. It watches up to four printers, like the Mac app, and shows their progress, finish times, and why a print paused. The widget shows the printer that needs you, the same one the menu bar picks. The medium size shows two printers side by side. There is no download. You build it with Xcode onto your own iPhone.
 
-The iPhone talks to the printer on your Wi-Fi, the same way the Mac does. It does not need the Mac. The iPhone shows the printer's own time left, without the minutes the Mac app learns to add. It reads the printer when you open the app and about every 15 minutes in the widget, when iOS allows. After a failed refresh or a late update, the card says **Last seen**. If the estimated finish passes without a fresh report, it says **Finish unconfirmed**.
+The iPhone talks to the printer on your Wi-Fi, the same way the Mac does. It does not need the Mac. The iPhone shows the printer's own time left, without the minutes the Mac app learns to add. The app checks the printers when you open it. The widget requests a refresh every 15 minutes during a print, including pauses, and once an hour otherwise. It can ask sooner near the estimated finish. iOS decides when to refresh.
 
 1. Create `iOS/Local.xcconfig` with your Apple team ID and a bundle ID that nobody else has registered:
 
@@ -220,7 +220,7 @@ The iPhone talks to the printer on your Wi-Fi, the same way the Mac does. It doe
 
 The app adds the printer when it answers, and shows its card. If it does not answer, the app says why, such as **The access code was rejected.** Fix the entry and tap **Connect** again, or tap **Cancel**.
 
-Tap a printer for its last reading, error codes and filament slots. Pull down to refresh. **Last seen** marks older data or a failed refresh. **Finish unconfirmed** means the estimate has passed without a new reading.
+The app lists printers in the order you added them. Tap a printer for its last reading, error codes and filament slots. Pull down to refresh. **Last seen** marks older data or a failed refresh. **Finish unconfirmed** means the estimate has passed without a new reading.
 
 To add another printer, tap **+**. To change a printer, tap its card, tap **Edit**, make your changes and tap **Save**. To remove it, tap **Remove Printer** in Edit or swipe left on its card, then confirm.
 

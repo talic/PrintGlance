@@ -113,3 +113,16 @@ struct Overrun: Codable, Equatable {
         }
     }
 }
+
+extension Overrun {
+    /// Keep each usable observation, within the same range and window as a live measurement.
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let saved = try c.decode([String: Lenient<[Lenient<Double>]>].self, forKey: .late)
+        late = saved.compactMapValues { entry in
+            guard let values = entry.value else { return nil }
+            let valid = values.compactMap(\.value).filter { (0...Self.longestS).contains($0) }
+            return valid.isEmpty ? nil : Array(valid.suffix(Self.keep))
+        }
+    }
+}

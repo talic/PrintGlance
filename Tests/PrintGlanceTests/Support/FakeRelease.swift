@@ -6,9 +6,10 @@ import Foundation
 enum FakeRelease {
     static let bundleID = "local.PrintGlance"
 
-    /// The least of an app that `AppInstaller.isApp` accepts: an Info.plist and an executable.
+    /// The least of an app that `AppInstaller` accepts: an Info.plist and an executable, signed
+    /// ad-hoc like `make app` unless `signed` is false.
     @discardableResult
-    static func app(at url: URL, version: String, bundleID: String = bundleID, executable: Bool = true) throws -> URL {
+    static func app(at url: URL, version: String, bundleID: String = bundleID, executable: Bool = true, signed: Bool = true) throws -> URL {
         let contents = url.appendingPathComponent("Contents", isDirectory: true)
         try FileManager.default.createDirectory(at: contents.appendingPathComponent("MacOS"), withIntermediateDirectories: true)
         let info: [String: Any] = [
@@ -22,6 +23,15 @@ enum FakeRelease {
             let exe = contents.appendingPathComponent("MacOS/PrintGlance")
             try Data("#!/bin/sh\n".utf8).write(to: exe)
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: exe.path)
+            if signed {
+                let p = Process()
+                p.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+                p.arguments = ["--force", "-s", "-", url.path]
+                p.standardError = FileHandle.nullDevice
+                try p.run()
+                p.waitUntilExit()
+                guard p.terminationStatus == 0 else { throw CocoaError(.fileWriteUnknown) }
+            }
         }
         return url
     }

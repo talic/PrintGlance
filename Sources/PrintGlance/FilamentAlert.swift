@@ -40,11 +40,18 @@ struct FilamentAlert: Codable, Equatable {
         let material = row.filament.flatMap { $0.isEmpty ? nil : $0 } ?? "Filament"
         let what = [material, row.filamentSlot.map { "in \($0)" }].compactMap { $0 }.joined(separator: " ")
         return Notice(
-            title: "\(row.name.isEmpty ? "Printer" : row.name) low on filament",
+            title: "\(GlanceContent.noticeName(row)) low on filament",
             subtitle: row.job ?? "",
             body: "\(what) is at \(remain)%.",
             identifier: "filament.\(key)"
         )
+    }
+}
+
+extension FilamentAlert {
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        fired = Set(try c.decode([Lenient<String>].self, forKey: .fired).compactMap(\.value))
     }
 }
 
@@ -221,7 +228,7 @@ struct RunoutTracker: Codable, Equatable {
 
     var jobs: [String: Job] = [:]
 
-    /// A fit saved by an older build doesn't decode, so that print starts over.
+    /// A damaged or obsolete fit starts over without forgetting which notices went out.
     static func load(_ d: UserDefaults) -> RunoutTracker {
         d.data(forKey: defaultsKey).flatMap { try? JSONDecoder().decode(RunoutTracker.self, from: $0) } ?? RunoutTracker()
     }
@@ -325,5 +332,31 @@ struct RunoutTracker: Codable, Equatable {
         let inserted = job.noticed.insert(runout.tray ?? "").inserted
         jobs[serial] = job
         return inserted
+    }
+}
+
+extension RunoutTracker {
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        jobs = try c.decode([String: Lenient<Job>].self, forKey: .jobs).compactMapValues(\.value)
+    }
+}
+
+extension RunoutTracker.Job {
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        let saved = try? c.decode([String: Lenient<RunoutTracker.Spool>].self, forKey: .spools)
+        spools = (saved ?? [:]).compactMapValues { entry in
+            guard let spool = entry.value, (0...100).contains(spool.pending), (0...100).contains(spool.pendingAt),
+                  spool.readings.allSatisfy({ (0...100).contains($0.p) && (0...100).contains($0.r) }) else { return nil }
+            return spool
+        }
+        let sent = try? c.decode([Lenient<String>].self, forKey: .noticed)
+        noticed = Set((sent ?? []).compactMap(\.value))
+        if let saved = try? c.decode(Pace.self, forKey: .pace),
+           (0...100).contains(saved.fromPercent), (0...100).contains(saved.toPercent) {
+            pace = saved
+        }
     }
 }

@@ -44,7 +44,7 @@ final class MQTTWireTests: XCTestCase {
         dial(broker)
         XCTAssertTrue(broker.waitFor(1))
         let connect = try XCTUnwrap(broker.packets(ofType: 1).first)
-        XCTAssertEqual(connect, [UInt8](MQTT311Client.connectPacket(clientID: "pg-app-700123-beef", username: "bblp", password: "a1b2c3d4", keepAlive: 30)))
+        XCTAssertEqual(connect, [UInt8](try XCTUnwrap(MQTT311Client.connectPacket(clientID: "pg-app-700123-beef", username: "bblp", password: "a1b2c3d4", keepAlive: 30))))
         // Variable header: "MQTT", level 4, flags username + password + clean session, keep-alive 30 s.
         XCTAssertEqual(Array(connect[2..<12]), [0x00, 0x04, 0x4D, 0x51, 0x54, 0x54, 0x04, 0xC2, 0x00, 0x1E])
         XCTAssertTrue(events.wait { self.events.connects == 1 })
@@ -74,6 +74,77 @@ final class MQTTWireTests: XCTestCase {
         XCTAssertEqual(events.disconnects, ["MQTT CONNACK 5"])
         XCTAssertEqual(events.connects, 0)
         XCTAssertTrue(GlanceCopy.codeRejected(events.disconnects.first ?? nil), "the card offers Update Access Code…")
+    }
+
+    /// A saved oversized field must fail safely on every launch.
+    func testAFieldTooLongForMQTTFailsTheDialInsteadOfCrashing() throws {
+        let broker = try FakeBroker()
+        dial(broker, password: String(repeating: "x", count: 70_000))
+        XCTAssertTrue(events.wait { !self.events.disconnects.isEmpty })
+        XCTAssertEqual(events.disconnects, ["field too long"])
+        events.settle()
+        XCTAssertTrue(broker.packets.isEmpty)
+    }
+
+    func testATopicTooLongForMQTTEndsTheSession() throws {
+        let broker = try connected()
+        client.subscribe("device/\(String(repeating: "X", count: 70_000))/report")
+        XCTAssertTrue(events.wait { !self.events.disconnects.isEmpty })
+        XCTAssertEqual(events.disconnects, ["field too long"])
+        XCTAssertTrue(broker.packets(ofType: 8).isEmpty)
+    }
+
+    /// A printer's broker answers CONNECT first. A report before CONNACK isn't the printer answering.
+    func testAnythingBeforeCONNACKEndsTheSession() throws {
+        let broker = try FakeBroker(connack: nil)
+        dial(broker)
+        XCTAssertTrue(broker.waitFor(1))
+        broker.send(FakeBroker.publish(#"{"print":{"gcode_state":"RUNNING"}}"#))
+        XCTAssertTrue(events.wait { !self.events.disconnects.isEmpty })
+        XCTAssertEqual(events.disconnects, ["no CONNACK"])
+        XCTAssertTrue(events.messages.isEmpty)
+        XCTAssertEqual(events.connects, 0)
+    }
+
+    func testAMalformedCONNACKCannotStartASession() throws {
+        let broker = try FakeBroker(connack: nil)
+        dial(broker)
+        XCTAssertTrue(broker.waitFor(1))
+        broker.send([0x20, 0x03, 0x00, 0x00, 0x00])
+        XCTAssertTrue(events.wait { !self.events.disconnects.isEmpty })
+        XCTAssertEqual(events.disconnects, ["malformed CONNACK"])
+        XCTAssertEqual(events.connects, 0)
+    }
+
+    func testASecondCONNACKCannotStartAnotherSession() throws {
+        let broker = try connected()
+        broker.send([0x20, 0x02, 0x00, 0x00])
+        XCTAssertTrue(events.wait { !self.events.disconnects.isEmpty })
+        XCTAssertEqual(events.disconnects, ["malformed CONNACK"])
+        XCTAssertEqual(events.connects, 1)
+    }
+
+    func testAReservedCONNACKCodeCannotLookLikeARejectedAccessCode() throws {
+        let broker = try FakeBroker(connack: 255)
+        dial(broker)
+        XCTAssertTrue(events.wait { !self.events.disconnects.isEmpty })
+        XCTAssertEqual(events.disconnects, ["malformed CONNACK"])
+        XCTAssertFalse(GlanceCopy.codeRejected(events.disconnects.first ?? nil))
+    }
+
+    // MARK: - Keep-alive
+
+    func testPingsAnsweredKeepTheLinkAndUnansweredOnesDropIt() throws {
+        client = MQTT311Client(pingInterval: 0.5)
+        events = ClientEvents()
+        events.attach(client)
+        let broker = try connected()
+        XCTAssertTrue(broker.waitFor(12, count: 3), "a PINGREQ each interval")
+        XCTAssertEqual(broker.packets(ofType: 12).first, [0xC0, 0x00])
+        XCTAssertTrue(events.disconnects.isEmpty, "each was answered")
+        broker.answersPings = false
+        XCTAssertTrue(events.wait { !self.events.disconnects.isEmpty })
+        XCTAssertEqual(events.disconnects, ["ping timeout"])
     }
 
     func testRefusedPortReportsTheStableToken() throws {
@@ -198,8 +269,11 @@ final class MQTTWireTests: XCTestCase {
     func testTruncatedPublishIsSkipped() throws {
         let broker = try connected()
         broker.send([0x30, 0x01, 0x00]) // no room for a topic length
+        broker.send([0x32, 0x03, 0x00, 0x01, 0x61]) // QoS 1 without a packet ID
+        broker.send([0x36, 0x05, 0x00, 0x01, 0x61, 0x00, 0x01]) // reserved QoS 3
         broker.send(FakeBroker.publish(#"{"ok":2}"#))
         XCTAssertTrue(events.wait { self.events.messages.count == 1 })
+        XCTAssertEqual(events.messages.first?.payload, Data(#"{"ok":2}"#.utf8))
         XCTAssertTrue(events.disconnects.isEmpty)
     }
 
@@ -238,33 +312,63 @@ final class MQTTWireTests: XCTestCase {
     func testADropDeliveredAfterTheNextConnectIsIgnored() throws {
         let first = try connected()
         let second = try FakeBroker()
+        let live = client.generation
         first.close()
-        Thread.sleep(forTimeInterval: 0.3) // the client's queue fails the socket; main hasn't run the callback
+        // Without running the main queue: the client's queue fails the socket and queues the drop for main.
+        let deadline = Date() + 5
+        while client.generation == live, Date() < deadline { Thread.sleep(forTimeInterval: 0.01) }
+        XCTAssertNotEqual(client.generation, live, "the client saw the hang-up")
+        // `connect` moves the generation on before it returns, whatever the client's queue is doing.
         dial(second)
-        Thread.sleep(forTimeInterval: 0.1) // the client's queue starts the new connect
         XCTAssertTrue(events.wait { self.events.connects == 2 })
         events.settle()
         XCTAssertTrue(events.disconnects.isEmpty, "the drop was the old socket's")
     }
 
-    // MARK: - Packet builders
-
-    func testStringsAreLengthPrefixedInBytesNotCharacters() {
-        XCTAssertEqual([UInt8](MQTT311Client.mqttString("é")), [0x00, 0x02, 0xC3, 0xA9])
-        XCTAssertEqual([UInt8](MQTT311Client.mqttString("")), [0x00, 0x00])
+    func testDisconnectSilencesADropAlreadyOnItsWay() throws {
+        let broker = try connected()
+        let live = client.generation
+        broker.close()
+        let deadline = Date() + 5
+        while client.generation == live, Date() < deadline { Thread.sleep(forTimeInterval: 0.01) }
+        XCTAssertNotEqual(client.generation, live, "the client saw the hang-up")
+        client.disconnect()
+        events.settle()
+        XCTAssertTrue(events.disconnects.isEmpty, "a disconnect we asked for is not a drop")
     }
 
-    func testRemainingLengthUsesMoreBytesPast127() {
+    // MARK: - Packet builders
+
+    func testStringsAreLengthPrefixedInBytesNotCharacters() throws {
+        XCTAssertEqual([UInt8](try XCTUnwrap(MQTT311Client.mqttString("é"))), [0x00, 0x02, 0xC3, 0xA9])
+        XCTAssertEqual([UInt8](try XCTUnwrap(MQTT311Client.mqttString(""))), [0x00, 0x00])
+    }
+
+    /// The length is two bytes. `UInt8(count >> 8)` trapped past 65,535, on every launch with such a field saved.
+    func testStringsPastTwoBytesOfLengthAreRefusedNotTrapped() throws {
+        let longest = try XCTUnwrap(MQTT311Client.mqttString(String(repeating: "a", count: 65_535)))
+        XCTAssertEqual(Array(longest.prefix(2)), [0xFF, 0xFF])
+        XCTAssertEqual(longest.count, 65_537)
+        XCTAssertNil(MQTT311Client.mqttString(String(repeating: "a", count: 65_536)))
+        XCTAssertNil(MQTT311Client.mqttString(String(repeating: "é", count: 40_000)), "80,000 bytes, in 40,000 characters")
+        let huge = String(repeating: "x", count: 70_000)
+        XCTAssertNil(MQTT311Client.connectPacket(clientID: "pg", username: "bblp", password: huge, keepAlive: 30))
+        XCTAssertNil(MQTT311Client.connectPacket(clientID: huge, username: "bblp", password: "a1b2c3d4", keepAlive: 30))
+        XCTAssertNil(MQTT311Client.subscribePacket(id: 1, topic: huge))
+        XCTAssertNil(MQTT311Client.publishPacket(topic: huge, payload: Data()))
+    }
+
+    func testRemainingLengthUsesMoreBytesPast127() throws {
         XCTAssertEqual([UInt8](MQTT311Client.encodeRemainingLength(127)), [0x7F])
         XCTAssertEqual([UInt8](MQTT311Client.encodeRemainingLength(128)), [0x80, 0x01])
         XCTAssertEqual([UInt8](MQTT311Client.encodeRemainingLength(16_384)), [0x80, 0x80, 0x01])
-        let big = MQTT311Client.publishPacket(topic: "t", payload: Data(count: 300))
+        let big = try XCTUnwrap(MQTT311Client.publishPacket(topic: "t", payload: Data(count: 300)))
         XCTAssertEqual(Array(big.prefix(3)), [0x30, 0xAF, 0x02], "3 + 300 = 303 bytes")
     }
 
-    func testSubscribeUsesTheGivenPacketID() {
+    func testSubscribeUsesTheGivenPacketID() throws {
         XCTAssertEqual(
-            [UInt8](MQTT311Client.subscribePacket(id: 0x1234, topic: "a/b")),
+            [UInt8](try XCTUnwrap(MQTT311Client.subscribePacket(id: 0x1234, topic: "a/b"))),
             [0x82, 0x08, 0x12, 0x34, 0x00, 0x03, 0x61, 0x2F, 0x62, 0x00]
         )
     }

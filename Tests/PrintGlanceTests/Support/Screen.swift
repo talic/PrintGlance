@@ -128,7 +128,11 @@ final class Screen {
         let app = NSApplication.shared
         let setter = NSSelectorFromString("accessibilitySetEnhancedUserInterfaceAttribute:")
         guard app.responds(to: setter) else {
-            throw XCTSkip("This macOS has no AXEnhancedUserInterface setter, so SwiftUI's tree stays empty")
+            let message = "This macOS has no AXEnhancedUserInterface setter, so SwiftUI's tree stays empty"
+            if ProcessInfo.processInfo.environment["PG_REQUIRE_HARNESS"] == "1" {
+                throw NSError(domain: "PrintGlance.Screen", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
+            }
+            throw XCTSkip(message)
         }
         app.perform(setter, with: NSNumber(value: true))
     }

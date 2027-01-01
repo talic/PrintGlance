@@ -163,8 +163,8 @@ enum PrinterFetch {
     }
 }
 
-/// The iPhone app's one screen and its two sheets: the printers, what each last said, and Add, Edit, Save,
-/// Remove, and asking the printers. `PhoneScreen` only lays it out.
+/// The printer list, latest readings and form state for the iPhone app. `PhoneScreen` handles navigation
+/// and presents the Add Printer and Edit sheets.
 @MainActor
 final class PhoneModel: ObservableObject {
     enum Sheet: Identifiable, Equatable {

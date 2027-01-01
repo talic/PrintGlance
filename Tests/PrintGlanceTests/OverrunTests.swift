@@ -135,6 +135,15 @@ final class OverrunTests: XCTestCase {
         XCTAssertEqual(o.late["x2d"], [300])
     }
 
+    func testOnlyValidSavedMeasurementsCount() {
+        let d = scratchDefaults()
+        d.set(Data(#"{"late":{"x2d":[300,280],"p1s":"soon","a1":[1,2,3,4,5,6,null,1e100,-1,"bad"]}}"#.utf8),
+              forKey: Overrun.defaultsKey)
+        let saved = Overrun.load(d)
+        XCTAssertEqual(saved.late, ["x2d": [300, 280], "a1": [2, 3, 4, 5, 6]])
+        XCTAssertEqual(saved.lateBy("a1"), 4)
+    }
+
     func testOnlyWhatWasLearnedIsSaved() throws {
         var o = Overrun()
         finish(&o, late: 300)

@@ -20,6 +20,7 @@ PREFIX   := $(HOME)/Applications
 BUILD    := .build/release/$(APP_NAME)
 APP      := dist/$(APP_NAME).app
 ZIP      := dist/$(APP_NAME).zip
+override DRAFT := dist/sign-release
 ICNS     := dist/AppIcon.icns
 SIGN_ID  ?= -
 # Releases only. codesign takes the certificate whose name contains it.
@@ -41,7 +42,7 @@ test:
 	$(PYTHON) -m unittest discover -s Tests/Feed
 
 release:
-	swift build -c release
+	swift build -c release $(RELEASE_ARCHS)
 
 icon: $(ICNS)
 
@@ -53,16 +54,25 @@ $(ICNS): scripts/render-appicon.swift
 app: release $(ICNS)
 	rm -rf $(APP)
 	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources
-	cp $(BUILD) $(APP)/Contents/MacOS/$(APP_NAME)
+	cp "$(BUILD)" $(APP)/Contents/MacOS/$(APP_NAME)
 	cp Info.plist $(APP)/Contents/Info.plist
 	printf 'APPL????' > $(APP)/Contents/PkgInfo
 	cp $(ICNS) $(APP)/Contents/Resources/AppIcon.icns
 	test -f $(APP)/Contents/Resources/AppIcon.icns
 	codesign --force -s "$(SIGN_ID)" $(SIGN_FLAGS) $(APP)
 
+# Keep local app builds native. Downloads must run on both Intel and Apple silicon.
+define check-release-app
+for arch in arm64 x86_64; do lipo $(1)/Contents/MacOS/$(APP_NAME) -verify_arch $$arch || exit 1; done
+codesign --verify --strict --deep $(1)
+endef
+
+zip: RELEASE_ARCHS := --arch arm64 --arch x86_64
+zip: BUILD = $(shell swift build -c release $(RELEASE_ARCHS) --show-bin-path)/$(APP_NAME)
 zip: app
+	$(call check-release-app,$(APP))
 	rm -f $(ZIP)
-	ditto -c -k --keepParent $(APP) $(ZIP)
+	ditto -c -k --norsrc --noextattr --keepParent $(APP) $(ZIP)
 
 # $(call notarize-app,<app>,<dir>) signs the app with the Developer ID, notarizes and staples it,
 # and leaves <dir>/PrintGlance.zip. notarytool can exit 0 for a rejected submission, so check its
@@ -88,14 +98,15 @@ ditto -c -k --norsrc --noextattr --keepParent $(1) $(2)/$(APP_NAME).zip
 rm -rf $(2)/check
 ditto -x -k $(2)/$(APP_NAME).zip $(2)/check
 xcrun stapler validate $(2)/check/$(APP_NAME).app
-spctl -a -vv $(2)/check/$(APP_NAME).app 2>&1 | tee $(2)/spctl.txt
+$(call check-release-app,$(2)/check/$(APP_NAME).app)
+spctl -a -vv $(2)/check/$(APP_NAME).app > $(2)/spctl.txt 2>&1
 grep -q ": accepted" $(2)/spctl.txt
 grep -q "source=Notarized Developer ID" $(2)/spctl.txt
 endef
 
 # A release's signing on a local build, as a dry run: leaves a notarized dist/PrintGlance.zip and
 # publishes nothing.
-notarize: app
+notarize: zip
 	$(call notarize-app,$(APP),dist)
 
 install: app
@@ -117,22 +128,39 @@ install: app
 update-key:
 	swift scripts/release-signature.swift new
 
-# Downloads the draft's ad-hoc zip and checks it holds the tagged version. Signs the app with the
-# Developer ID, notarizes it, and checks Gatekeeper accepts the new zip. Signs that zip with the
-# update key, replaces the draft's zip, attaches PrintGlance.zip.sig, and publishes. Any failure
-# stops before the upload: there is no ad-hoc fallback.
+define require-draft
+@test "$$(gh release view "$(TAG)" --json isDraft,tagName --jq 'select(.isDraft) | .tagName')" = "$(TAG)" || \
+	  { echo "Expected a draft release for $(TAG)." >&2; exit 1; }
+endef
+
+# Check the draft before signing, then again after notarization before replacing any assets.
+# Only sign and publish the final stapled zip. Verify both uploaded assets byte for byte.
 sign-release:
 	@test -n "$(TAG)" || { echo "Usage: make sign-release TAG=vX.Y.Z" >&2; exit 1; }
-	rm -rf dist/sign-release
-	mkdir -p dist/sign-release
-	gh release download $(TAG) --pattern PrintGlance.zip --dir dist/sign-release
-	ditto -x -k dist/sign-release/PrintGlance.zip dist/sign-release/unpacked
-	@version=$$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' dist/sign-release/unpacked/PrintGlance.app/Contents/Info.plist); \
-	if [ "v$$version" != "$(TAG)" ]; then echo "The zip is v$$version, not $(TAG)" >&2; exit 1; fi
-	$(call notarize-app,dist/sign-release/unpacked/$(APP_NAME).app,dist/sign-release)
-	swift scripts/release-signature.swift sign dist/sign-release/PrintGlance.zip "$(UPDATE_KEY)" > dist/sign-release/PrintGlance.zip.sig
-	gh release upload $(TAG) dist/sign-release/PrintGlance.zip dist/sign-release/PrintGlance.zip.sig --clobber
-	gh release edit $(TAG) --draft=false
+	@test "v$$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Info.plist)" = "$(TAG)" || \
+	  { echo "Tag does not match this checkout's Info.plist." >&2; exit 1; }
+	$(require-draft)
+	rm -rf $(DRAFT)
+	mkdir -p $(DRAFT)
+	gh release download "$(TAG)" --pattern PrintGlance.zip --dir $(DRAFT)
+	/bin/bash scripts/verify-draft.sh "$(TAG)" $(DRAFT)/PrintGlance.zip
+	# Retain the verified CI input across retries in case replacing the draft assets is interrupted.
+	mkdir -p "dist/release-input/$(TAG)"
+	cp $(DRAFT)/PrintGlance.zip "dist/release-input/$(TAG)/PrintGlance.zip"
+	ditto -x -k $(DRAFT)/PrintGlance.zip $(DRAFT)/unpacked
+	@test "$$(find $(DRAFT)/unpacked -mindepth 1 -maxdepth 1 -print)" = "$(DRAFT)/unpacked/PrintGlance.app" && \
+	  test ! -L $(DRAFT)/unpacked/PrintGlance.app && \
+	  cmp Info.plist $(DRAFT)/unpacked/PrintGlance.app/Contents/Info.plist || \
+	  { echo "Expected one PrintGlance app with this checkout's Info.plist." >&2; exit 1; }
+	$(call check-release-app,$(DRAFT)/unpacked/PrintGlance.app)
+	$(call notarize-app,$(DRAFT)/unpacked/$(APP_NAME).app,$(DRAFT))
+	@swift scripts/release-signature.swift sign $(DRAFT)/PrintGlance.zip "$(UPDATE_KEY)" > $(DRAFT)/PrintGlance.zip.sig
+	$(require-draft)
+	gh release upload "$(TAG)" $(DRAFT)/PrintGlance.zip $(DRAFT)/PrintGlance.zip.sig --clobber
+	gh release download "$(TAG)" --pattern PrintGlance.zip --pattern PrintGlance.zip.sig --dir $(DRAFT)/uploaded
+	cmp $(DRAFT)/PrintGlance.zip $(DRAFT)/uploaded/PrintGlance.zip
+	cmp $(DRAFT)/PrintGlance.zip.sig $(DRAFT)/uploaded/PrintGlance.zip.sig
+	gh release edit "$(TAG)" --draft=false
 
 clean:
 	rm -rf .build dist

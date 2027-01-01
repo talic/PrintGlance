@@ -8,9 +8,9 @@ struct PrintGlancePhone: App {
     }
 }
 
-/// The printers, what each last said, and how to add the widget. **+** opens the Add Printer sheet, and
-/// tapping a card opens its Edit sheet. Asking the printers here also gets the Local Network prompt out of
-/// the way, which the widget can't show. Layout only: `PhoneModel` decides and acts.
+/// The list shows printers in saved order. A card opens details, where Edit opens the settings sheet.
+/// Add Printer starts a search that can trigger the Local Network prompt. The widget can't show it.
+/// `PhoneModel` handles the printer actions.
 struct PhoneScreen: View {
     @StateObject private var model = PhoneModel(store: .shared, reloadWidget: { WidgetCenter.shared.reloadAllTimelines() })
     @State private var confirmingRemove = false
@@ -57,7 +57,7 @@ struct PhoneScreen: View {
                 }
                 Section {
                     DisclosureGroup("Add a widget") {
-                        Text("Touch and hold the Home Screen or Lock Screen, tap Edit, then Add Widget, and choose PrintGlance. It shows the printer that needs you. The medium size shows two. It updates about every 15 minutes while this iPhone is on the printers' Wi-Fi.")
+                        Text("Touch and hold the Home Screen or Lock Screen, tap Edit, then Add Widget, and choose PrintGlance. It shows the printer that needs you. The medium size shows two. Stay on the printers' Wi-Fi for updates. The widget asks to refresh about every 15 minutes during a print and hourly otherwise. iOS decides when it refreshes.")
                     }
                 }
             }

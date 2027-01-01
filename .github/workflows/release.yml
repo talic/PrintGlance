@@ -7,13 +7,20 @@ on:
   # A dry run: everything a tag does, but the zip goes to the run's artifacts instead of a release.
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   app:
     runs-on: macos-15
+    timeout-minutes: 30
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Check tag matches Info.plist
         if: github.event_name == 'push'
         run: |
@@ -31,11 +38,20 @@ jobs:
       # the app never sees a latest release it can't install.
       - name: Attach to a draft release
         if: github.event_name == 'push'
-        uses: softprops/action-gh-release@v2
-        with:
-          files: dist/PrintGlance.zip
-          draft: true
-          generate_release_notes: false
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A rerun must never replace an asset someone already signed or published.
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')
+          if grep -Fxq "$GITHUB_REF_NAME" <<< "$tags"; then
+            echo "::error::A release or draft already exists for $GITHUB_REF_NAME."
+            exit 1
+          fi
+          # The owner checks this record in the successful run log before signing the draft.
+          digest=$(shasum -a 256 dist/PrintGlance.zip)
+          printf 'PRINTGLANCE_ZIP_V1 %s %s %s %s\n' "$GITHUB_REF_NAME" "$GITHUB_SHA" "$GITHUB_RUN_ID" "${digest%% *}"
+          gh release create "$GITHUB_REF_NAME" dist/PrintGlance.zip --draft --verify-tag \
+            --title "PrintGlance ${GITHUB_REF_NAME#v}" --notes ""
       - name: Say what's next
         if: github.event_name == 'push'
         run: echo "::notice::Draft $GITHUB_REF_NAME is ready. Run make sign-release TAG=$GITHUB_REF_NAME to sign, notarize, and publish it."

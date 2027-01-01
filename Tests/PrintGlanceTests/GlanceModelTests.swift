@@ -901,6 +901,97 @@ final class GlanceModelTests: XCTestCase {
         XCTAssertEqual(h.model.historyRows.first?.endedAt?.timeIntervalSince1970 ?? 0, row.endedAt!.timeIntervalSince1970, accuracy: 1)
     }
 
+    func testSleepKeepsTheCardButOnlyAFreshActiveStateRestartsTiming() throws {
+        let h = ModelHarness(self)
+        let links = h.add(x2d, p1s)
+        for link in links { link.answer(Report.running(percent: 0)) }
+        h.model.prepareForSleep()
+        h.model.reconnectAfterWake()
+        links.forEach { $0.accept() }
+        h.model.tick()
+        links[1].report(Report.running())
+        links[0].report(Report.ams(remain: 70))
+        XCTAssertEqual(h.row(x2d.serial)?.state, "RUNNING", "still showing the old row during the wake grace")
+        links.forEach { $0.report(Report.state("FINISH")) }
+
+        let missed = try XCTUnwrap(h.model.historyRows.first { $0.serial == x2d.serial })
+        XCTAssertEqual(missed.outcome, JobLog.outcomeOK)
+        XCTAssertNil(missed.endedAt)
+        XCTAssertNil(missed.duration)
+        XCTAssertNil(h.model.occupancyEndedAt(for: try XCTUnwrap(h.row(x2d.serial))))
+        XCTAssertNotNil(h.model.historyRows.first { $0.serial == p1s.serial }?.duration)
+        XCTAssertEqual(h.notifications.titles().filter { $0 == "X2D finished" }.count, 1)
+    }
+
+    func testAPrintThatFinishedWhileOfflineStillNotifiesWithoutAnEndTime() throws {
+        let h = ModelHarness(self)
+        let link = try XCTUnwrap(h.add(x2d).first)
+        link.answer(Report.running(percent: 0))
+        link.report(["gcode_state": ""])
+        XCTAssertEqual(h.row(x2d.serial)?.state, "OFFLINE")
+        link.report(Report.state("FINISH"))
+        let alerts = h.notifications.posted.filter { !$0.id.hasPrefix("pg.comingoff.") }
+        XCTAssertEqual(alerts.map(\.title), ["Lost connection to X2D", "X2D finished"])
+        XCTAssertTrue(h.notifications.removed.contains("pg.offline.\(x2d.serial)"))
+        XCTAssertEqual(h.model.historyRows.first?.outcome, JobLog.outcomeOK)
+        XCTAssertNil(h.model.historyRows.first?.endedAt)
+        XCTAssertNil(h.model.occupancyEndedAt)
+    }
+
+    func testHistoryRecoveryRetriesTheBackupAndLogsNoPrintDetails() throws {
+        let h = ModelHarness(self)
+        let fm = FileManager.default
+        let original = Data(#"""
+        {"rows":[{"serial":"private-id","job":"Private job","startAt":"broken"},
+                 {"serial":"s","name":"P","jobId":"earlier","startAt":"2026-11-01T10:00:00Z","outcome":"ok"}]}
+        """#.utf8)
+        try original.write(to: h.jobsURL)
+        h.relaunch()
+        XCTAssertEqual(h.model.historyRows.map(\.jobId), ["earlier"])
+        XCTAssertTrue(h.logText.contains("jobs.json: skipped 1 unreadable print"))
+        let link = try XCTUnwrap(h.add(x2d).first)
+        link.accept()
+        try fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: h.dir.path)
+        defer { try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: h.dir.path) }
+        link.report(Report.running(task: "new"))
+        link.report(Report.state("FINISH", task: "new"))
+        XCTAssertEqual(try Data(contentsOf: h.jobsURL), original, "no replacement without a backup")
+        XCTAssertTrue(h.logText.contains("Couldn't back up the damaged history"))
+        XCTAssertEqual(h.logText.components(separatedBy: "jobs.json: ").count - 1, 2, "one load warning and one write failure")
+
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: h.dir.path)
+        link.report(Report.state("FINISH", task: "new"))
+        XCTAssertEqual(try Data(contentsOf: h.jobsURL.appendingPathExtension("bad")), original)
+        XCTAssertTrue(h.logText.contains("jobs.json: saved original as jobs.json.bad"))
+        XCTAssertFalse(h.logText.contains("Private job"))
+        XCTAssertFalse(h.logText.contains("private-id"))
+        h.relaunch()
+        XCTAssertEqual(h.model.historyRows.map(\.jobId), ["new", "earlier"])
+        XCTAssertEqual(h.model.historyRows.map(\.outcome), ["ok", "ok"])
+    }
+
+    func testAReadFailureNeverReplacesValidHistoryEvenIfAccessReturns() throws {
+        let h = ModelHarness(self)
+        let original = Data(#"{"rows":[{"serial":"s","name":"P","jobId":"saved","startAt":"2026-11-01T10:00:00Z"}]}"#.utf8)
+        try original.write(to: h.jobsURL)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: h.jobsURL.path)
+        h.relaunch()
+        var unreadable = JobLog.load(from: h.jobsURL)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: h.jobsURL.path)
+        XCTAssertThrowsError(try unreadable.save(to: h.jobsURL))
+        let link = try XCTUnwrap(h.add(x2d).first)
+        link.accept()
+        link.report(Report.running(task: "new"))
+        XCTAssertEqual(h.model.historyRows.map(\.jobId), ["new"], "tracking still works in memory")
+        link.report(Report.state("FINISH", task: "new"))
+        h.model.clearHistory()
+        XCTAssertEqual(h.logText.components(separatedBy: "jobs.json: ").count - 1, 1)
+        XCTAssertTrue(h.logText.contains("couldn't read history"))
+        XCTAssertEqual(try Data(contentsOf: h.jobsURL), original)
+        h.relaunch()
+        XCTAssertEqual(h.model.historyRows.map(\.jobId), ["saved"])
+    }
+
     func testClearingHistoryForgetsPastPrintsOnDisk() throws {
         let h = ModelHarness(self)
         let links = h.add(x2d, p1s)

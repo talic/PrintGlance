@@ -42,6 +42,9 @@ final class AppInstallerTests: XCTestCase {
             XCTAssertEqual(error as? AppInstaller.Failure, expected, file: file, line: line)
         }
         XCTAssertEqual(FakeRelease.version(at: installer.appURL), installer.localVersion, "the app is untouched", file: file, line: line)
+        let folder = installer.appURL.deletingLastPathComponent()
+        XCTAssertEqual(try? FileManager.default.contentsOfDirectory(atPath: folder.path), [installer.appURL.lastPathComponent],
+                       "nothing left next to it", file: file, line: line)
     }
 
     func testSignedNewerReleaseReplacesTheApp() async throws {
@@ -50,6 +53,7 @@ final class AppInstallerTests: XCTestCase {
         let zip = try release("1.6.0")
         try await installer.install(zip: zip, signature: FakeRelease.sign(zip, with: key), tag: "v1.6.0")
         XCTAssertEqual(FakeRelease.version(at: installer.appURL), "1.6.0")
+        XCTAssertTrue(AppInstaller.validCode(installer.appURL))
         XCTAssertTrue(FileManager.default.isExecutableFile(atPath: installer.appURL.appendingPathComponent("Contents/MacOS/PrintGlance").path))
         let left = try FileManager.default.contentsOfDirectory(atPath: installer.appURL.deletingLastPathComponent().path)
         XCTAssertEqual(left, ["PrintGlance.app"], "no backup or staging left next to it")
@@ -101,6 +105,67 @@ final class AppInstallerTests: XCTestCase {
 
     func testASignedFileThatIsNotAZipFailsToUnpack() async throws {
         await assertRefused(try installed(), Data("not a zip".utf8), .unzip)
+    }
+
+    func testSignedZipMustContainAnIntactSignedApp() async throws {
+        let installer = try installed()
+        let work = dir.appendingPathComponent("changed")
+        let app = work.appendingPathComponent("PrintGlance.app")
+        try FakeRelease.app(at: app, version: "1.6.0", signed: false)
+        await assertRefused(installer, try FakeRelease.zip(app, in: work), .badCode)
+
+        try FakeRelease.app(at: app, version: "1.6.0")
+        XCTAssertTrue(AppInstaller.validCode(app))
+        let exe = try FileHandle(forWritingTo: app.appendingPathComponent("Contents/MacOS/PrintGlance"))
+        try exe.seekToEnd()
+        try exe.write(contentsOf: Data("# changed after signing\n".utf8))
+        try exe.close()
+        await assertRefused(installer, try FakeRelease.zip(app, in: work), .badCode)
+    }
+
+    func testFailedCheckInPlaceRestoresTheOldApp() async throws {
+        var installer = try installed()
+        let installedPath = installer.appURL.path
+        installer.checkCode = { $0.path != installedPath }
+        await assertRefused(installer, try release("1.6.0"), .badCode)
+        XCTAssertTrue(AppInstaller.validCode(installer.appURL))
+    }
+
+    func testFailedSwapLeavesTheOldAppInPlace() async throws {
+        var installer = try installed()
+        let folder = installer.appURL.deletingLastPathComponent()
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
+        // Simulate losing permission after the preflight, just before the swap.
+        installer.checkCode = { _ in
+            try? FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+            return true
+        }
+        await assertRefused(installer, try release("1.6.0"), .swap(errno: EACCES))
+    }
+
+    func testFailedRollbackKeepsTheOldAppForRecovery() async throws {
+        var installer = try installed()
+        let app = installer.appURL
+        let folder = app.deletingLastPathComponent()
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
+        installer.checkCode = { url in
+            guard url.path == app.path else { return true }
+            try? FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+            return false
+        }
+        let zip = try release("1.6.0")
+        do {
+            try await installer.install(zip: zip, signature: FakeRelease.sign(zip, with: key), tag: "v1.6.0")
+            XCTFail("A failed rollback must report the backup location.")
+        } catch AppInstaller.Failure.rollbackFailed(let backup, let code) {
+            let unpacked = backup.deletingLastPathComponent()
+            guard unpacked.lastPathComponent == "unpacked" else { return XCTFail("Unexpected backup folder") }
+            let staging = unpacked.deletingLastPathComponent()
+            defer { try? FileManager.default.removeItem(at: staging) }
+            XCTAssertEqual(code, EACCES)
+            XCTAssertEqual(FakeRelease.version(at: backup), installer.localVersion)
+            XCTAssertTrue(AppInstaller.validCode(backup))
+        }
     }
 
     func testNoInstallWhereItCantReplaceItself() async throws {

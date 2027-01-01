@@ -80,6 +80,8 @@ final class GlanceModel: ObservableObject {
         var failed = false
         /// CONNACK for this attempt. A prior session can still have `hasReport`.
         var handshake = false
+        /// The cached state still drives the card during wake and reconnect. It cannot vouch for a finish.
+        var awaitingStateAfterGap = true
         var reconnectAttempt = 0
         /// CONNACK time of the current session, nil when not connected.
         var connectedAt: Date?
@@ -190,6 +192,12 @@ final class GlanceModel: ObservableObject {
             guard let self, self.availableUpdate != tag else { return }
             self.availableUpdate = tag
         }
+        // Trim before the first log line, including a warning about the history we just loaded.
+        // ponytail: crude 1 MB cap, wipes all history; rotate instead if old lines ever matter.
+        if let size = try? logURL.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 1_000_000 {
+            try? FileManager.default.removeItem(at: logURL)
+        }
+        if let problem = log.loadProblem { self.log(problem.logLine) }
     }
 
     nonisolated static let defaultLogURL = FileManager.default.homeDirectoryForCurrentUser
@@ -245,7 +253,13 @@ final class GlanceModel: ObservableObject {
     }
 
     private func saveJobLog() {
-        saveFile(jobLogURL) { try jobLog.save(to: $0) }
+        // A read error needs a fresh load. Retrying a write from an empty log could erase a valid file.
+        if case .unreadable = jobLog.loadProblem { return }
+        saveFile(jobLogURL) { url in
+            if let backup = try jobLog.save(to: url) {
+                log("jobs.json: saved original as \(backup.lastPathComponent)")
+            }
+        }
     }
 
     var strip: StripPresentation {
@@ -294,10 +308,6 @@ final class GlanceModel: ObservableObject {
     }
 
     func start() {
-        // ponytail: crude 1 MB cap, wipes all history; rotate instead if old lines ever matter.
-        if let size = try? logURL.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 1_000_000 {
-            try? FileManager.default.removeItem(at: logURL)
-        }
         log(Self.launchLine(info: Bundle.main.infoDictionary, bundlePath: Bundle.main.bundlePath))
         // Bambu's descriptions for codes without a reason of ours. A tenth of a second or so, usually done before
         // the first printer answers; until then a code without one of our reasons shows as "Error <code>".
@@ -340,7 +350,7 @@ final class GlanceModel: ObservableObject {
         ) { [weak self] _ in
             // Inline, not a Task: the freeze must land before the Mac sleeps.
             MainActor.assumeIsolated {
-                self?.links.values.forEach { $0.snapshot.willSleep() }
+                self?.prepareForSleep()
             }
         }
     }
@@ -578,7 +588,14 @@ final class GlanceModel: ObservableObject {
         historyRows = jobLog.recent(JobLog.cap)
     }
 
-    private func reconnectAfterWake() {
+    func prepareForSleep() {
+        for link in links.values {
+            link.snapshot.willSleep()
+            link.awaitingStateAfterGap = true
+        }
+    }
+
+    func reconnectAfterWake() {
         links.values.forEach { $0.snapshot.didWake() }
         if links.isEmpty {
             applySettingsAndConnect()
@@ -791,7 +808,17 @@ final class GlanceModel: ObservableObject {
         // Connected once the printer talks, not at CONNACK: the access code alone gets a CONNACK, and a
         // serial that isn't the printer's subscribes to a topic it never sends on.
         setLink(id, .connected)
-        link.snapshot.ingest(obj)
+        let now = Date()
+        if !link.snapshot.isOnline(now: now) { link.awaitingStateAfterGap = true }
+        // Wait for an actual state. A tick, another printer or an AMS delta can all replay the old
+        // Running row before the first fresh report. Only a new active state can restart timing.
+        if link.awaitingStateAfterGap, let report = BambuJSON.dict(obj["print"]),
+           let state = BambuJSON.stringValue(report["gcode_state"]), !state.isEmpty {
+            link.awaitingStateAfterGap = false
+            jobLog.hadTimed[id] = nil
+            overrun.promises[id] = nil
+        }
+        link.snapshot.ingest(obj, now: now)
         publishSnapshot(reported: id)
     }
 
@@ -823,6 +850,7 @@ final class GlanceModel: ObservableObject {
             // switched off.
             for i in doc.printers.indices where doc.printers[i].printState == .offline {
                 let id = doc.printers[i].id
+                links[id]?.awaitingStateAfterGap = true
                 if let link = links[id],
                    Pushall.awaitingState(handshake: link.handshake, hasState: link.snapshot.hasState, asks: link.asks)
                 {
@@ -862,7 +890,7 @@ final class GlanceModel: ObservableObject {
                 if row.printState == .printing, let r = row.runout, runout.shouldNotify(serial: row.id, runout: r) {
                     post(
                         id: "runout.\(row.id).\(row.jobId ?? "").\(r.tray ?? "")",
-                        title: "\(row.name) may run out of filament",
+                        title: "\(GlanceContent.noticeName(row)) may run out of filament",
                         subtitle: row.job ?? "",
                         body: GlanceContent.runoutLine(r),
                         serial: row.id

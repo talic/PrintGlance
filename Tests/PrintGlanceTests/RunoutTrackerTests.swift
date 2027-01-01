@@ -188,12 +188,47 @@ final class RunoutTrackerTests: XCTestCase {
         XCTAssertTrue(t.jobs.isEmpty)
     }
 
-    /// 1.4 saved least-squares sums, not readings.
-    func testAFitSavedByAnOlderBuildStartsOver() {
+    /// 1.4 saved least-squares sums, not readings. That print's readings start over, and the notice it already
+    /// sent isn't sent again.
+    func testAFitSavedByAnOlderBuildStartsOver() throws {
         let d = scratchDefaults()
         let old = #"{"jobs":{"x2d":{"id":"t1","noticed":["A2"],"spools":{"1":{"n":26,"sp":403,"sr":1360,"spp":7709,"spr":21778,"srr":72072,"firstAt":3,"lastAt":28,"name":"PLA Matte","color":"DE4343FF","pending":57,"pendingAt":29}}}}}"#
         d.set(Data(old.utf8), forKey: RunoutTracker.defaultsKey)
-        XCTAssertEqual(RunoutTracker.load(d), RunoutTracker())
+        var t = RunoutTracker.load(d)
+        XCTAssertEqual(t.jobs["x2d"]?.spools, [:])
+        XCTAssertEqual(t.jobs["x2d"]?.noticed, ["A2"])
+        let r = try XCTUnwrap(steady(1...30, &t))
+        XCTAssertEqual(r.tray, "A2")
+        XCTAssertFalse(t.shouldNotify(serial: "x2d", runout: r), "already sent")
+    }
+
+    /// One printer's print that doesn't read costs that print, not the others'.
+    func testOneBadPrintLeavesTheOthers() throws {
+        var t = RunoutTracker()
+        let r = try XCTUnwrap(steady(1...30, &t))
+        XCTAssertTrue(t.shouldNotify(serial: "x2d", runout: r))
+        var jobs = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(t.jobs)) as? [String: Any])
+        jobs["p1s"] = ["id": 7]
+        let d = scratchDefaults()
+        d.set(try JSONSerialization.data(withJSONObject: ["jobs": jobs]), forKey: RunoutTracker.defaultsKey)
+        var restored = RunoutTracker.load(d)
+        XCTAssertEqual(restored, t)
+        XCTAssertFalse(restored.shouldNotify(serial: "x2d", runout: r), "the notice isn't sent again")
+    }
+
+    func testImplausibleSpoolAndPaceValuesCannotBreakTheNextReport() {
+        let d = scratchDefaults()
+        let json = #"""
+        {"jobs":{"x2d":{"id":"t1","noticed":["A2",7],
+          "spools":{"1":{"readings":[],"pending":9223372036854775807,"pendingAt":20}},
+          "pace":{"fromPercent":-9223372036854775808,"toPercent":12,"from":0,"to":3600,"anchored":true,"pausedS":0}}}}
+        """#
+        d.set(Data(json.utf8), forKey: RunoutTracker.defaultsKey)
+        var t = RunoutTracker.load(d)
+        XCTAssertEqual(t.jobs["x2d"]?.spools, [:])
+        XCTAssertNil(t.jobs["x2d"]?.pace)
+        XCTAssertEqual(t.jobs["x2d"]?.noticed, ["A2"])
+        XCTAssertNil(observe(&t, row(13, 25)))
     }
 
     // MARK: - Pace
