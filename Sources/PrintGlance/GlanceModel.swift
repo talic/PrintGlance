@@ -132,8 +132,8 @@ final class GlanceModel: ObservableObject {
     /// Each printer's row as its report reads, before lateness and runout: reused for the printers that didn't
     /// report this pass.
     private var parsedRows: [String: Printer] = [:]
-    /// What `printers.json` last got, so it is written only when a printer or its history changes.
-    private var printerFileInput: ([Printer], [JobLogRow])?
+    private var printerFileInput: (rows: [Printer], history: [JobLogRow], reportedAt: [String: Date])?
+    private let clock: () -> Date
     /// Files whose last write failed: logged once, and written again on the next pass.
     private var failedWrites: Set<URL> = []
     private var occupancyTask: Task<Void, Never>?
@@ -159,6 +159,7 @@ final class GlanceModel: ObservableObject {
         makeClient: @escaping () -> any MQTTSession = { MQTT311Client() },
         scan: @escaping @Sendable () async -> [PrinterDiscovery.Hit] = { await PrinterDiscovery.scan() },
         connectTimeout: Duration = .seconds(8),
+        clock: @escaping () -> Date = Date.init,
         updates: AppUpdateChecker? = nil,
         installer: AppInstaller = .running,
         quitAndReopen: @escaping @MainActor (URL) -> Bool = GlanceModel.quitAndReopen
@@ -172,6 +173,7 @@ final class GlanceModel: ObservableObject {
         self.makeClient = makeClient
         self.scan = scan
         self.connectTimeout = connectTimeout
+        self.clock = clock
         let settings = SavedPrinters.load(from: defaults)
         let prefs = PrintNotifyPrefs.load(defaults)
         self.settings = settings
@@ -552,7 +554,10 @@ final class GlanceModel: ObservableObject {
             let link = Link(printer: printer, mqtt: makeClient())
             link.mqtt.onConnect = { [weak self] in self?.didConnect(id) }
             link.mqtt.onDisconnect = { [weak self] reason in self?.didDisconnect(id, reason) }
-            link.mqtt.onMessage = { [weak self] _, data in self?.didMessage(id, data) }
+            link.mqtt.onMessage = { [weak self] topic, data in
+                guard topic == "device/\(id)/report" else { return }
+                self?.didMessage(id, data)
+            }
             links[id] = link
             beginConnect(id)
         }
@@ -589,14 +594,23 @@ final class GlanceModel: ObservableObject {
     }
 
     func prepareForSleep() {
+        let now = clock()
         for link in links.values {
-            link.snapshot.willSleep()
+            link.snapshot.willSleep(now: now)
+            link.handshake = false
             link.awaitingStateAfterGap = true
+        }
+        if case let .doc(doc) = content.result {
+            writePrinterFile(doc, links.mapValues(\.snapshot), now: now)
         }
     }
 
     func reconnectAfterWake() {
-        links.values.forEach { $0.snapshot.didWake() }
+        let now = clock()
+        links.values.forEach { $0.snapshot.didWake(now: now) }
+        if case let .doc(doc) = content.result {
+            writePrinterFile(doc, links.mapValues(\.snapshot), now: now)
+        }
         if links.isEmpty {
             applySettingsAndConnect()
             return
@@ -638,7 +652,7 @@ final class GlanceModel: ObservableObject {
             guard let link = self.links[id], !link.handshake else { return }
             link.failed = true
             link.authRejected = false
-            link.snapshot.connectionLost()
+            link.snapshot.connectionLost(now: self.clock())
             self.setLink(id, .failed(reason: "connect timed out"))
             self.log("connect timed out \(id)")
             link.mqtt.disconnect()
@@ -739,13 +753,13 @@ final class GlanceModel: ObservableObject {
         link.timeout?.cancel()
         link.failed = false
         link.handshake = true
-        link.connectedAt = Date()
+        link.connectedAt = clock()
         link.authRejected = false
         commitCandidate(id)
         log("connected \(id)")
         link.mqtt.subscribe("device/\(id)/report")
         link.asks = 0
-        askForEverything(id, link, now: Date())
+        askForEverything(id, link, now: clock())
         publishSnapshot()
     }
 
@@ -760,10 +774,8 @@ final class GlanceModel: ObservableObject {
     /// Every 5 seconds from `start()`. A printer that took the connection but hasn't sent its state is asked again on
     /// `Pushall`'s schedule (it may have missed the first ask, and an idle A1 or P1 sends its state only when asked);
     /// then every row is rebuilt, so a silent printer goes Offline and finish times move on time. Tests pass `now`.
-    func tick(now: Date = Date()) {
-        // ponytail: "has a state" is the snapshot's, which outlives a reconnect, so a printer that answered once and
-        // misses a later session's first ask isn't asked again; it keeps its last state until a delta changes it.
-        // Keep a per-session "state seen" on `Link` if that ever shows.
+    func tick(now: Date? = nil) {
+        let now = now ?? clock()
         for (id, link) in links where link.handshake && Pushall.asksAgain(
             hasState: link.snapshot.hasState,
             asks: link.asks,
@@ -781,10 +793,10 @@ final class GlanceModel: ObservableObject {
         setLink(id, .failed(reason: reason))
         log("disconnected \(id) \(reason ?? "")")
         link.handshake = false
-        link.snapshot.connectionLost()
+        link.snapshot.connectionLost(now: clock())
         link.failed = true
         // Reset backoff only after a stable session, so accept-then-drop keeps backing off.
-        if let at = link.connectedAt, Date().timeIntervalSince(at) >= 30 {
+        if let at = link.connectedAt, clock().timeIntervalSince(at) >= 30 {
             link.reconnectAttempt = 0
         }
         link.connectedAt = nil
@@ -801,32 +813,31 @@ final class GlanceModel: ObservableObject {
     }
 
     private func didMessage(_ id: String, _ data: Data) {
-        guard let link = links[id] else { return }
+        guard let link = links[id], link.handshake else { return }
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return
         }
         // Connected once the printer talks, not at CONNACK: the access code alone gets a CONNACK, and a
         // serial that isn't the printer's subscribes to a topic it never sends on.
         setLink(id, .connected)
-        let now = Date()
+        let now = clock()
         if !link.snapshot.isOnline(now: now) { link.awaitingStateAfterGap = true }
         // Wait for an actual state. A tick, another printer or an AMS delta can all replay the old
         // Running row before the first fresh report. Only a new active state can restart timing.
-        if link.awaitingStateAfterGap, let report = BambuJSON.dict(obj["print"]),
-           let state = BambuJSON.stringValue(report["gcode_state"]), !state.isEmpty {
+        link.snapshot.ingest(obj, now: now)
+        if link.awaitingStateAfterGap, link.snapshot.hasState {
             link.awaitingStateAfterGap = false
             jobLog.hadTimed[id] = nil
             overrun.promises[id] = nil
         }
-        link.snapshot.ingest(obj, now: now)
-        publishSnapshot(reported: id)
+        publishSnapshot(reported: id, at: now)
     }
 
     /// One pass from the snapshots to `content` and its side effects, all on one clock. `reported` is the
     /// printer whose report started the pass: only its row is built again, and the others are reused until the
     /// 5-second tick, which rebuilds every row so a silent printer goes Offline and finish times move on time.
-    private func publishSnapshot(reported: String? = nil) {
-        let now = Date()
+    private func publishSnapshot(reported: String? = nil, at receipt: Date? = nil) {
+        let now = receipt ?? clock()
         // History that couldn't be saved goes again on every pass until it is.
         if failedWrites.contains(jobLogURL) { saveJobLog() }
         let complete = settings.printers.filter(\.isComplete)
@@ -906,27 +917,34 @@ final class GlanceModel: ObservableObject {
             return
         }
         parsedRows = [:]
-        if links.values.contains(where: { !$0.failed }) {
-            // printers.json stays as it was: a printer that answers a second later would read Printing, Offline,
-            // Printing, and a reader may take that for a print ending.
-            apply(GlanceContent(result: .connecting), now: now)
-        } else {
-            // Every link failed and no printer has answered: each one is Offline, so a copy that can't reach them
-            // doesn't leave the last launch's rows (Printing, say) standing. Only the file: a printer not heard
-            // from is no print edge, so History, notices, and the trackers don't see it.
-            let doc = BambuSnapshot.fleetDoc(printers: complete, snapshots: snaps, focusId: settings.focusId, now: now)
-            writePrinterFile(doc, snaps, now: now)
-            apply(GlanceContent(result: .feedDown), now: now)
-        }
+        // The previous launch's file may still say Idle. Declare every printer unavailable until it answers,
+        // without sending those rows to History, notices or the trackers.
+        let doc = BambuSnapshot.fleetDoc(printers: complete, snapshots: snaps, focusId: settings.focusId, now: now)
+        writePrinterFile(doc, snaps, now: now)
+        apply(GlanceContent(result: links.values.contains(where: { !$0.failed }) ? .connecting : .feedDown), now: now)
     }
 
-    /// Hands the printers to other apps on this Mac. Rows stay equal between reports, so this writes about once a
-    /// minute while printing and not at all while idle. A write that failed goes again on the next pass.
+    /// The card can keep its last reading during a reconnect. File readers need the loss immediately.
     private func writePrinterFile(_ doc: PrintDoc, _ snaps: [String: BambuSnapshot], now: Date = Date()) {
-        if let last = printerFileInput, last.0 == doc.printers, last.1 == jobLog.rows { return }
-        let file = PrinterFile.make(doc: doc, reports: snaps.mapValues(\.printObj), history: jobLog.rows, now: now)
+        var doc = doc
+        let dates = snaps.compactMapValues(\.stateReportedAt)
+        for i in doc.printers.indices {
+            let id = doc.printers[i].id
+            guard snaps[id]?.hasCurrentState(now: now) != true else { continue }
+            doc.printers[i].state = "OFFLINE"
+            doc.printers[i].stage = nil
+            if doc.printers[i].lastSeen == nil { doc.printers[i].lastSeen = dates[id] }
+        }
+        // Coalesce unchanged reports for up to five minutes of printer time. A tick alone cannot renew them.
+        if let last = printerFileInput, last.rows == doc.printers, last.history == jobLog.rows,
+           dates.count == last.reportedAt.count, dates.allSatisfy({ id, date in
+               guard let previous = last.reportedAt[id] else { return false }
+               return (0 ..< 300).contains(date.timeIntervalSince(previous))
+           }) { return }
+        let file = PrinterFile.make(doc: doc, reports: snaps.mapValues(\.printObj), reportedAt: dates,
+                                    history: jobLog.rows, now: now)
         let written = saveFile(PrinterFile.url(besideHistory: jobLogURL)) { try file.save(to: $0) }
-        printerFileInput = written ? (doc.printers, jobLog.rows) : nil
+        printerFileInput = written ? (doc.printers, jobLog.rows, dates) : nil
     }
 
     private func post(

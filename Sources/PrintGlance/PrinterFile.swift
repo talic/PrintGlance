@@ -45,6 +45,8 @@ struct PrinterFile: Codable, Equatable, Sendable {
         /// Paused or Failed: the codes the printer gave, leaving out an HMS message it was already showing a minute
         /// before it paused or failed (`BambuSnapshot.printer`).
         var errorCodes: [String]?
+        /// When this printer's latest trusted status arrived. Never the time this file was written.
+        var reportedAt: Date? = nil
         /// Offline only: when the last report arrived.
         var lastSeen: Date?
         var trays: [Tray]?
@@ -71,7 +73,8 @@ struct PrinterFile: Codable, Equatable, Sendable {
     }
 
     /// One entry per printer, from the rows the card shows and each printer's raw report.
-    static func make(doc: PrintDoc, reports: [String: [String: Any]], history: [JobLogRow], now: Date = Date()) -> PrinterFile {
+    static func make(doc: PrintDoc, reports: [String: [String: Any]], reportedAt: [String: Date] = [:],
+                     history: [JobLogRow], now: Date = Date()) -> PrinterFile {
         PrinterFile(printers: doc.printers.map { row in
             let report = reports[row.id] ?? [:]
             let state = row.printState
@@ -96,6 +99,7 @@ struct PrinterFile: Codable, Equatable, Sendable {
                 endedAt: state == .finished || state == .failed ? logged?.endedAt : nil,
                 reason: GlanceContent.errorReason(row),
                 errorCodes: codes.isEmpty ? nil : codes,
+                reportedAt: reportedAt[row.id],
                 lastSeen: row.lastSeen,
                 trays: row.trays.map { $0.map { Tray(slot: $0.label, filament: $0.name, color: $0.color, remain: $0.remain,
                                                       code: $0.code, spool: $0.spool) } }

@@ -36,6 +36,59 @@ enum BambuPrint {
     static let staleAfter: TimeInterval = 120
     static let offlineGrace: TimeInterval = 30
 
+    /// JSON booleans bridge to NSNumber too. A status reading must be a number.
+    private static func reading(_ raw: Any?) -> Double? {
+        guard let raw, CFGetTypeID(raw as CFTypeRef) != CFBooleanGetTypeID() else { return nil }
+        if let number = raw as? NSNumber { return number.doubleValue }
+        return (raw as? String).flatMap(Double.init)
+    }
+
+    private static let progress = ["mc_percent": 100, "mc_remaining_time": 43_200, "layer_num": 65_535, "stg_cur": 255]
+
+    private static func count(_ raw: Any?, through limit: Int) -> Int? {
+        guard let number = reading(raw), let n = Int(exactly: number), (0...limit).contains(n) else { return nil }
+        return n
+    }
+
+    /// A1 and P1 send only changes after the initial state. Look at the incoming fields alone,
+    /// even inside push_status. Filament data and acknowledgements can arrive without a status.
+    static func isStatusDelta(_ report: [String: Any]) -> Bool {
+        if progress.contains(where: { count(report[$0.key], through: $0.value) != nil }) { return true }
+        for key in ["bed_temper", "nozzle_temper", "chamber_temper"] {
+            if let degrees = reading(report[key]), (0..<1_000).contains(degrees) { return true }
+        }
+        // A heater delta may omit the active nozzle and the other half of the device object.
+        guard let device = BambuJSON.dict(report["device"]) else { return false }
+        func heater(_ raw: Any?) -> Bool {
+            guard let n = count(raw, through: Int(UInt32.max)), let temp = packedTemp(n) else { return false }
+            return temp.current < 1_000 && temp.target < 1_000
+        }
+        if heater(device["bed_temp"]) { return true }
+        for key in ["bed", "ctc"] {
+            let info = BambuJSON.dict(BambuJSON.dict(device[key])?["info"])
+            if heater(info?["temp"]) { return true }
+        }
+        let nozzles = BambuJSON.array(BambuJSON.dict(device["extruder"])?["info"]) ?? []
+        return nozzles.contains { heater(BambuJSON.dict($0)?["temp"]) }
+    }
+
+    /// The first job after Idle may have no previous identity to compare against. A new name,
+    /// task or advancing progress needs a state, even if it arrived before the state delta.
+    /// Keep the merge rules separate so a running print can still gain a late name or task ID.
+    static func needsNewState(_ previous: [String: Any], _ incoming: [String: Any]) -> Bool {
+        if jobChanged(previous, incoming) { return true }
+        let state = PrintState(BambuJSON.stringValue(previous["gcode_state"]) ?? "")
+        guard [.idle, .finished, .failed].contains(state) else { return false }
+        for key in ["task_id", "subtask_id", "subtask_name", "gcode_file"] {
+            let value = stringify(incoming[key])
+            if !value.isEmpty, value != stringify(previous[key]) { return true }
+        }
+        return progress.contains { key, limit in
+            guard let value = count(incoming[key], through: limit), value > 0 else { return false }
+            return value != count(previous[key], through: limit)
+        }
+    }
+
     static func merge(_ dst: inout [String: Any], incoming: [String: Any]) {
         guard !incoming.isEmpty else { return }
         // Task, state, progress and time can arrive in separate deltas. A local reprint
@@ -666,6 +719,10 @@ final class BambuSnapshot {
     var name: String
     private(set) var printObj: [String: Any] = [:]
     private(set) var lastReportAt: Date?
+    /// A status can be older than the last packet. Keep the receipt time across a gap,
+    /// but require another gcode_state before a delta can speak for the printer again.
+    private(set) var stateReportedAt: Date?
+    private(set) var hasState = false
     /// Online while `now` is before this. Nil until the first report.
     /// `.distantFuture` means frozen online while the Mac sleeps.
     private var trustedUntil: Date?
@@ -682,6 +739,17 @@ final class BambuSnapshot {
 
     func ingest(_ payload: [String: Any], now: Date = Date()) {
         guard let incoming = BambuJSON.dict(payload["print"]), !incoming.isEmpty else { return }
+        // A command acknowledgement is not part of the status stream.
+        guard incoming["command"] == nil || incoming["command"] as? String == "push_status" else { return }
+        if let raw = incoming["gcode_state"] {
+            let state = (raw as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            hasState = !state.isEmpty && PrintState(state) != .offline
+            if hasState { stateReportedAt = now }
+        } else if !hasCurrentState(now: now) || BambuPrint.needsNewState(printObj, incoming) {
+            hasState = false
+        } else if BambuPrint.isStatusDelta(incoming) {
+            stateReportedAt = now
+        }
         BambuPrint.merge(&printObj, incoming: incoming)
         lastReportAt = now
         trustedUntil = now + BambuPrint.staleAfter
@@ -707,23 +775,27 @@ final class BambuSnapshot {
 
     /// Stays online for `offlineGrace` unless a report arrives first. Also ends a sleep freeze.
     func connectionLost(now: Date = Date()) {
+        hasState = false
         guard let trustedUntil else { return }
         self.trustedUntil = min(trustedUntil, now + BambuPrint.offlineGrace)
     }
 
     func willSleep(now: Date = Date()) {
+        hasState = false
         if isOnline(now: now) { trustedUntil = .distantFuture }
     }
 
     func didWake(now: Date = Date()) {
+        hasState = false
         if trustedUntil == .distantFuture { trustedUntil = now + BambuPrint.offlineGrace }
     }
 
     var hasReport: Bool { trustedUntil != nil }
 
-    /// The printer has said what it is doing (`gcode_state`), in this report or an earlier one. Without it the row
-    /// reads Offline (`BambuPrint.row`).
-    var hasState: Bool { !(BambuJSON.stringValue(printObj["gcode_state"]) ?? "").isEmpty }
+    func hasCurrentState(now: Date) -> Bool {
+        guard hasState, let stateReportedAt, isOnline(now: now) else { return false }
+        return (0 ..< BambuPrint.staleAfter).contains(now.timeIntervalSince(stateReportedAt))
+    }
 
     func isOnline(now: Date = Date()) -> Bool {
         guard let trustedUntil else { return false }

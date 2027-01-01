@@ -24,6 +24,74 @@ final class BambuSnapshotTests: XCTestCase {
         XCTAssertFalse(s.isOnline(now: t0 + 121))
     }
 
+    func testStatusTimeRequiresAnUnbrokenStreamForTheSameJob() {
+        let snapshot = BambuSnapshot(printerID: "a", name: "A")
+        func receive(_ report: [String: Any], at offset: TimeInterval) {
+            snapshot.ingest(["print": report], now: t0 + offset)
+        }
+        receive(Report.ams(remain: 55), at: 0)
+        XCTAssertNil(snapshot.stateReportedAt)
+        receive(Report.state("IDLE", task: "first"), at: 1)
+        receive(["command": "push_status", "sequence_id": "99", "msg": 1], at: 2)
+        receive(["mc_percent": true], at: 3)
+        receive(["command": "project_file", "gcode_state": "FINISH"], at: 4)
+        XCTAssertEqual(snapshot.stateReportedAt, t0 + 1)
+        XCTAssertEqual(snapshot.printer(now: t0 + 4).state, "IDLE")
+        receive(["command": "push_status", "bed_temper": 22], at: 5)
+        XCTAssertEqual(snapshot.stateReportedAt, t0 + 5)
+        receive(["task_id": "next", "mc_percent": 0], at: 6)
+        receive(["command": "push_status", "nozzle_temper": 190], at: 7)
+        XCTAssertFalse(snapshot.hasCurrentState(now: t0 + 7))
+        XCTAssertEqual(snapshot.stateReportedAt, t0 + 5)
+        receive(Report.state("PREPARE", task: "next"), at: 8)
+        XCTAssertEqual(snapshot.stateReportedAt, t0 + 8)
+        receive(["command": "push_status", "nozzle_temper": 200], at: 128)
+        XCTAssertFalse(snapshot.hasCurrentState(now: t0 + 128))
+        XCTAssertEqual(snapshot.stateReportedAt, t0 + 8)
+    }
+
+    func testOnlyMeasuredStatusDeltasRenewTheState() {
+        let valid: [[String: Any]] = [
+            ["mc_percent": 0], ["mc_remaining_time": "83"], ["layer_num": 17], ["stg_cur": 2],
+            ["nozzle_temper": 186.5], ["bed_temper": 47.96875], ["chamber_temper": 32],
+            ["device": ["bed_temp": 3_604_535]],
+            ["device": ["bed": ["info": ["temp": 55]]]],
+            ["device": ["ctc": ["info": ["temp": 48 | 60 << 16]]]],
+            ["device": ["extruder": ["info": [["id": 1, "temp": 186 | 220 << 16]]]]],
+        ]
+        let invalid: [[String: Any]] = [
+            ["result": "success"], ["device": [:]], Report.ams(remain: 40), ["wifi_signal": "-52dBm"],
+            ["mc_percent": true], ["mc_percent": 101], ["mc_percent": 1.5], ["layer_num": "unknown"],
+            ["mc_remaining_time": -1], ["nozzle_temper": NSNull()], ["bed_temper": false],
+            ["device": ["bed_temp": -1]], ["device": ["ctc": ["info": ["temp": true]]]],
+            ["device": ["extruder": ["info": [["id": 1]]]]],
+        ]
+        for envelope in [[:], ["command": "push_status", "msg": 1, "sequence_id": "7"]] as [[String: Any]] {
+            for reading in valid {
+                XCTAssertTrue(BambuPrint.isStatusDelta(envelope.merging(reading)), "\(reading.keys)")
+            }
+            for reading in invalid {
+                XCTAssertFalse(BambuPrint.isStatusDelta(envelope.merging(reading)), "\(reading.keys)")
+            }
+        }
+    }
+
+    func testFirstWorkAfterIdleNeedsAStateButALateTaskNameCanJoinARunningPrint() {
+        for work in [["task_id": "first"], ["subtask_name": "First"], ["subtask_id": "123"],
+                     ["mc_remaining_time": "75"], ["layer_num": "1"], ["mc_percent": "4"]] {
+            let s = BambuSnapshot(printerID: "a", name: "A")
+            s.ingest(["print": ["gcode_state": "IDLE"]], now: t0)
+            s.ingest(["print": work], now: t0 + 1)
+            s.ingest(["print": ["bed_temper": 50]], now: t0 + 2)
+            XCTAssertFalse(s.hasCurrentState(now: t0 + 2), "\(work.keys)")
+            XCTAssertEqual(s.stateReportedAt, t0)
+        }
+        let running = reported(at: t0)
+        running.ingest(["print": ["subtask_name": "First", "mc_percent": 4]], now: t0 + 1)
+        XCTAssertEqual(running.stateReportedAt, t0 + 1)
+        XCTAssertEqual(running.printer(now: t0 + 1).job, "First")
+    }
+
     func testReportInsideGraceRestoresStaleWindow() {
         let s = reported(at: t0)
         s.connectionLost(now: t0)

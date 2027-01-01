@@ -211,6 +211,16 @@ final class MQTTWireTests: XCTestCase {
         XCTAssertEqual(events.messages.map { String(decoding: $0.payload, as: UTF8.self) }, [#"{"n":1}"#, #"{"n":2}"#])
     }
 
+    func testRetainedStatusCannotStandInForALiveReport() throws {
+        let broker = try connected()
+        var retained = FakeBroker.publish(#"{"print":{"gcode_state":"IDLE"}}"#)
+        retained[0] |= 1
+        let live = #"{"print":{"gcode_state":"RUNNING"}}"#
+        broker.send(retained + FakeBroker.publish(live))
+        XCTAssertTrue(events.wait { !self.events.messages.isEmpty })
+        XCTAssertEqual(events.messages.map { String(decoding: $0.payload, as: UTF8.self) }, [live])
+    }
+
     func testFullReportLargerThanOneReadArrivesWhole() throws {
         let broker = try connected()
         // A pushall from an X1 with four AMS units runs to tens of KB; reads are capped at 64 KB.

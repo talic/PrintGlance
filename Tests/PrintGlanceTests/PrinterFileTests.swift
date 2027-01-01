@@ -266,7 +266,6 @@ final class PrinterFileModelTests: XCTestCase {
         links[0].report(Report.running(percent: 1, minutesLeft: 90))
         links[1].report(Report.running(percent: 19, minutesLeft: 88, job: "Gears", task: "t9"))
         let url = PrinterFile.url(besideHistory: h.jobsURL)
-        let printing = try Data(contentsOf: url)
         XCTAssertEqual(try entries(h).map { $0["state"] as? String }, ["Printing", "Printing", "Offline"])
         XCTAssertEqual(try entries(h).map { $0["startedAt"] != nil }, [true, false, false], "the P1S was first seen at 19%")
         let history = try Data(contentsOf: h.jobsURL)
@@ -276,7 +275,7 @@ final class PrinterFileModelTests: XCTestCase {
         h.relaunch(connectTimeout: .milliseconds(100))
         h.model.saveSettings(h.model.settings)
         XCTAssertEqual(h.model.content.result, .connecting)
-        XCTAssertEqual(try Data(contentsOf: url), printing, "left alone while the printers may still answer")
+        XCTAssertEqual(try entries(h).map { $0["code"] as? String }, ["OFFLINE", "OFFLINE", "OFFLINE"])
 
         let down = await eventually { h.model.content.result == .feedDown }
         XCTAssertTrue(down, h.logText)
@@ -312,27 +311,192 @@ final class PrinterFileModelTests: XCTestCase {
         XCTAssertNotNil(back[0]["startedAt"], "History's print from before the relaunch, seen from 1%")
     }
 
-    /// One printer failing while another may still answer: the file waits, so the other doesn't read Printing,
-    /// Offline, Printing.
-    func testAFailureWhileAnotherPrinterConnectsLeavesTheFile() throws {
+    /// A link that accepts a connection but never sends a report cannot vouch for the last launch's file.
+    func testAFailureWhileAnotherPrinterConnectsLeavesBothOffline() throws {
         let h = ModelHarness(self)
         let links = h.add(.x2d(), .p1s())
         links.forEach { $0.accept() }
         links[0].report(Report.running(percent: 16, minutesLeft: 90))
         links[1].report(Report.state("IDLE"))
-        let url = PrinterFile.url(besideHistory: h.jobsURL)
-        let before = try Data(contentsOf: url)
-
         h.relaunch()
         h.model.saveSettings(h.model.settings)
         let x2d = try XCTUnwrap(h.printers.latest(PrinterSettings.x2d().serial))
         try XCTUnwrap(h.printers.latest(PrinterSettings.p1s().serial)).drop("ECONNREFUSED")
         x2d.accept()
         XCTAssertEqual(h.model.content.result, .connecting)
-        XCTAssertEqual(try Data(contentsOf: url), before)
+        XCTAssertEqual(try entries(h).map { $0["code"] as? String }, ["OFFLINE", "OFFLINE"])
+        XCTAssertTrue(try entries(h).allSatisfy { $0["reportedAt"] == nil })
 
         x2d.report(Report.running(percent: 17, minutesLeft: 89))
         XCTAssertEqual(try entries(h).map { $0["state"] as? String }, ["Printing", "Offline"])
+    }
+
+    private let start = Date(timeIntervalSince1970: 1_800_000_000)
+
+    func testIdleReportsRenewTheDateButTicksAndOtherPrintersCannot() throws {
+        let h = ModelHarness(self)
+        h.reportTime = start
+        let links = h.add(.x2d(), .p1s())
+        let url = PrinterFile.url(besideHistory: h.jobsURL)
+        links[0].answer(Report.state("IDLE"))
+        let first = try entries(h)
+        XCTAssertEqual(first[0]["reportedAt"] as? String, start.ISO8601Format())
+        XCTAssertNil(first[0]["lastSeen"])
+        XCTAssertNil(first[1]["reportedAt"])
+        let written = try fileNumber(url)
+
+        // An unchanged state, then a P1-style status delta on the same live session.
+        for seconds in [30, 60, 90] {
+            h.reportTime = start + Double(seconds)
+            links[0].report(Report.state("IDLE"))
+            h.model.tick()
+            XCTAssertEqual(try fileNumber(url), written, "no write on every message")
+        }
+        for seconds in stride(from: 120, through: 300, by: 30) {
+            h.reportTime = start + Double(seconds)
+            links[0].report(["command": "push_status", "nozzle_temper": 24])
+        }
+        let renewed = try entries(h)
+        XCTAssertEqual(renewed[0]["reportedAt"] as? String, (start + 300).ISO8601Format())
+        XCTAssertNil(renewed[1]["reportedAt"])
+        let frozen = try Data(contentsOf: url)
+
+        h.reportTime = start + 320
+        links[0].send(Data(#"{"info":{"command":"get_version"}}"#.utf8))
+        links[0].report([:])
+        links[0].report(["command": "project_file", "result": "success"])
+        links[0].report(["command": "push_status", "sequence_id": "31"])
+        h.model.tick()
+        XCTAssertEqual(try Data(contentsOf: url), frozen)
+        links[1].answer(Report.running())
+        let updated = try entries(h)
+        XCTAssertEqual(updated[0]["reportedAt"] as? String, (start + 300).ISO8601Format())
+        XCTAssertEqual(updated[1]["reportedAt"] as? String, (start + 320).ISO8601Format())
+
+        // Even a cached idle row on the other printer's pass must expire at the silence limit.
+        h.reportTime = start + 420
+        links[1].report(Report.state("FINISH"))
+        let quiet = try entries(h)
+        XCTAssertEqual(quiet[0]["code"] as? String, "OFFLINE")
+        XCTAssertEqual(quiet[0]["reportedAt"] as? String, (start + 300).ISO8601Format())
+        XCTAssertEqual(quiet[1]["code"] as? String, "FINISH")
+        XCTAssertEqual(quiet[1]["reportedAt"] as? String, (start + 420).ISO8601Format())
+        XCTAssertNotNil(quiet[1]["endedAt"])
+        h.reportTime = start + 25 * 60
+        h.model.tick()
+        links[0].report(["command": "push_status", "nozzle_temper": 25])
+        let old = try entries(h)
+        XCTAssertEqual(old[0]["code"] as? String, "OFFLINE")
+        XCTAssertEqual(old[0]["reportedAt"] as? String, (start + 300).ISO8601Format())
+        links[0].report(Report.state("IDLE"))
+        XCTAssertEqual(try entries(h)[0]["reportedAt"] as? String, (start + 25 * 60).ISO8601Format())
+    }
+
+    func testUnrelatedTrafficCannotKeepAnIdlePrinterCurrent() throws {
+        for delta in [["result": "success"], ["device": [:]], Report.ams(remain: 42), ["mc_percent": true]] as [[String: Any]] {
+            let h = ModelHarness(self)
+            h.reportTime = start
+            let link = try XCTUnwrap(h.add(.p1s()).first)
+            link.answer()
+            for seconds in stride(from: 60, through: 25 * 60, by: 60) {
+                h.reportTime = start + Double(seconds)
+                link.report(delta.merging(["command": "push_status", "sequence_id": "\(seconds)", "msg": 1]))
+                h.model.tick()
+            }
+            let entry = try entries(h)[0]
+            XCTAssertEqual(entry["code"] as? String, "OFFLINE", "\(delta.keys)")
+            XCTAssertEqual(entry["reportedAt"] as? String, start.ISO8601Format())
+        }
+    }
+
+    func testNewJobBeforeItsStateCannotBeSharedAsIdle() throws {
+        let h = ModelHarness(self)
+        h.reportTime = start
+        let link = try XCTUnwrap(h.add(.p1s()).first)
+        link.answer(["gcode_state": "IDLE", "task_id": "", "subtask_name": ""])
+        h.reportTime = start + 10
+        link.report(["command": "push_status", "task_id": "first", "subtask_name": "Spacers",
+                     "mc_percent": 1, "mc_remaining_time": 75])
+        let waiting = try entries(h)[0]
+        XCTAssertEqual(waiting["code"] as? String, "OFFLINE")
+        XCTAssertEqual(waiting["reportedAt"] as? String, start.ISO8601Format())
+        h.reportTime = start + 12
+        link.report(["gcode_state": "RUNNING"])
+        let running = try entries(h)[0]
+        XCTAssertEqual(running["code"] as? String, "RUNNING")
+        XCTAssertEqual(running["reportedAt"] as? String, (start + 12).ISO8601Format())
+        XCTAssertEqual(running["project"] as? String, "Spacers")
+        XCTAssertEqual(running["jobId"] as? String, "first")
+    }
+
+    func testAConnectionGapNeedsANewStateEvenDuringTheCardsGrace() throws {
+        let h = ModelHarness(self)
+        h.reportTime = start
+        let printer = PrinterSettings.p1s()
+        let link = try XCTUnwrap(h.add(printer).first)
+        link.answer(Report.state("IDLE"))
+        h.reportTime = start + 1
+        link.drop("closed")
+        XCTAssertEqual(h.row(printer.serial)?.state, "IDLE")
+        let lost = try entries(h)[0]
+        XCTAssertEqual(lost["code"] as? String, "OFFLINE")
+        XCTAssertEqual(lost["lastSeen"] as? String, start.ISO8601Format())
+        XCTAssertEqual(lost["reportedAt"] as? String, start.ISO8601Format())
+        h.reportTime = start + 2
+        link.accept()
+        link.report(Report.ams(remain: 45))
+        h.reportTime = start + 13
+        h.model.tick()
+        XCTAssertEqual(link.publishes.count, 3, "ask again on the existing missing-state schedule")
+        let waiting = try entries(h)[0]
+        XCTAssertEqual(waiting["code"] as? String, "OFFLINE")
+        XCTAssertEqual(waiting["reportedAt"] as? String, start.ISO8601Format())
+
+        h.reportTime = start + 15
+        link.report(Report.state("IDLE"))
+        let recovered = try entries(h)[0]
+        XCTAssertEqual(recovered["code"] as? String, "IDLE")
+        XCTAssertNil(recovered["lastSeen"])
+        XCTAssertEqual(recovered["reportedAt"] as? String, (start + 15).ISO8601Format())
+        h.model.prepareForSleep()
+        XCTAssertEqual(try entries(h)[0]["code"] as? String, "OFFLINE")
+        h.reportTime = start + 60
+        h.model.reconnectAfterWake()
+        link.answer(Report.ams(remain: 44))
+        XCTAssertEqual(try entries(h)[0]["code"] as? String, "OFFLINE")
+        XCTAssertEqual(try entries(h)[0]["reportedAt"] as? String, (start + 15).ISO8601Format())
+        link.report(Report.running(percent: 30))
+        XCTAssertEqual(try entries(h)[0]["reportedAt"] as? String, (start + 60).ISO8601Format())
+        h.reportTime = start + 65
+        link.report(["mc_percent": 31])
+        XCTAssertEqual(try entries(h)[0]["reportedAt"] as? String, (start + 65).ISO8601Format())
+        h.reportTime = start + 70
+        link.report(Report.state("FAILED"))
+        XCTAssertEqual(try entries(h)[0]["reportedAt"] as? String, (start + 70).ISO8601Format())
+    }
+
+    func testRelaunchAndDeltasCannotReuseAnIdleReport() throws {
+        let h = ModelHarness(self)
+        h.reportTime = start
+        let printer = PrinterSettings.x2d()
+        try XCTUnwrap(h.add(printer).first).answer()
+        h.relaunch()
+        h.reportTime = start + 20
+        h.model.saveSettings(h.model.settings)
+        let link = try XCTUnwrap(h.printers.latest(printer.serial))
+        XCTAssertEqual(try entries(h)[0]["code"] as? String, "OFFLINE")
+        link.accept()
+        link.onMessage?("device/another/report", Data(#"{"print":{"gcode_state":"IDLE"}}"#.utf8))
+        XCTAssertNil(try entries(h)[0]["reportedAt"])
+        link.report(Report.ams(remain: 42))
+        link.report(["gcode_state": ""])
+        link.report(["command": "push_status", "mc_percent": 0])
+        XCTAssertEqual(try entries(h)[0]["code"] as? String, "OFFLINE")
+        XCTAssertNil(try entries(h)[0]["reportedAt"])
+        link.report(Report.state("IDLE"))
+        let entry = try entries(h)[0]
+        XCTAssertEqual(entry["reportedAt"] as? String, (start + 20).ISO8601Format())
+        XCTAssertEqual(entry["code"] as? String, "IDLE")
     }
 
     // MARK: - Writes that fail
