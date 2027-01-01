@@ -36,19 +36,57 @@ enum BambuPrint {
     static let staleAfter: TimeInterval = 120
     static let offlineGrace: TimeInterval = 30
 
-    /// A1 and P1 report changes after the initial state. Require a status payload,
-    /// not just a sequence number. Older firmware can omit the command.
+    /// JSON booleans bridge to NSNumber too. A status reading must be a number.
+    private static func reading(_ raw: Any?) -> Double? {
+        guard let raw, CFGetTypeID(raw as CFTypeRef) != CFBooleanGetTypeID() else { return nil }
+        if let number = raw as? NSNumber { return number.doubleValue }
+        return (raw as? String).flatMap(Double.init)
+    }
+
+    private static let progress = ["mc_percent": 100, "mc_remaining_time": 43_200, "layer_num": 65_535, "stg_cur": 255]
+
+    private static func count(_ raw: Any?, through limit: Int) -> Int? {
+        guard let number = reading(raw), let n = Int(exactly: number), (0...limit).contains(n) else { return nil }
+        return n
+    }
+
+    /// A1 and P1 send only changes after the initial state. Look at the incoming fields alone,
+    /// even inside push_status. Filament data and acknowledgements can arrive without a status.
     static func isStatusDelta(_ report: [String: Any]) -> Bool {
-        if let command = report["command"] {
-            return command as? String == "push_status" && report.contains { key, value in
-                !["command", "sequence_id", "msg"].contains(key) && !(value is NSNull)
-            }
+        if progress.contains(where: { count(report[$0.key], through: $0.value) != nil }) { return true }
+        for key in ["bed_temper", "nozzle_temper", "chamber_temper"] {
+            if let degrees = reading(report[key]), (0..<1_000).contains(degrees) { return true }
         }
-        return ["mc_percent", "mc_remaining_time", "layer_num", "stg_cur", "bed_temper", "nozzle_temper"]
-            .contains { key in
-                guard let value = report[key], CFGetTypeID(value as CFTypeRef) != CFBooleanGetTypeID() else { return false }
-                return BambuJSON.intValue(value) != nil
-            }
+        // A heater delta may omit the active nozzle and the other half of the device object.
+        guard let device = BambuJSON.dict(report["device"]) else { return false }
+        func heater(_ raw: Any?) -> Bool {
+            guard let n = count(raw, through: Int(UInt32.max)), let temp = packedTemp(n) else { return false }
+            return temp.current < 1_000 && temp.target < 1_000
+        }
+        if heater(device["bed_temp"]) { return true }
+        for key in ["bed", "ctc"] {
+            let info = BambuJSON.dict(BambuJSON.dict(device[key])?["info"])
+            if heater(info?["temp"]) { return true }
+        }
+        let nozzles = BambuJSON.array(BambuJSON.dict(device["extruder"])?["info"]) ?? []
+        return nozzles.contains { heater(BambuJSON.dict($0)?["temp"]) }
+    }
+
+    /// The first job after Idle may have no previous identity to compare against. A new name,
+    /// task or advancing progress needs a state, even if it arrived before the state delta.
+    /// Keep the merge rules separate so a running print can still gain a late name or task ID.
+    static func needsNewState(_ previous: [String: Any], _ incoming: [String: Any]) -> Bool {
+        if jobChanged(previous, incoming) { return true }
+        let state = PrintState(BambuJSON.stringValue(previous["gcode_state"]) ?? "")
+        guard [.idle, .finished, .failed].contains(state) else { return false }
+        for key in ["task_id", "subtask_id", "subtask_name", "gcode_file"] {
+            let value = stringify(incoming[key])
+            if !value.isEmpty, value != stringify(previous[key]) { return true }
+        }
+        return progress.contains { key, limit in
+            guard let value = count(incoming[key], through: limit), value > 0 else { return false }
+            return value != count(previous[key], through: limit)
+        }
     }
 
     static func merge(_ dst: inout [String: Any], incoming: [String: Any]) {
@@ -90,7 +128,7 @@ enum BambuPrint {
         }
     }
 
-    static func jobChanged(_ dst: [String: Any], _ incoming: [String: Any]) -> Bool {
+    private static func jobChanged(_ dst: [String: Any], _ incoming: [String: Any]) -> Bool {
         for key in ["task_id", "subtask_id", "subtask_name"] {
             guard incoming[key] != nil else { continue }
             let old = stringify(dst[key])
@@ -707,7 +745,7 @@ final class BambuSnapshot {
             let state = (raw as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             hasState = !state.isEmpty && PrintState(state) != .offline
             if hasState { stateReportedAt = now }
-        } else if !hasCurrentState(now: now) || BambuPrint.jobChanged(printObj, incoming) {
+        } else if !hasCurrentState(now: now) || BambuPrint.needsNewState(printObj, incoming) {
             hasState = false
         } else if BambuPrint.isStatusDelta(incoming) {
             stateReportedAt = now

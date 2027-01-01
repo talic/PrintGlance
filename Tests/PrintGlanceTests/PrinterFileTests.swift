@@ -392,6 +392,43 @@ final class PrinterFileModelTests: XCTestCase {
         XCTAssertEqual(try entries(h)[0]["reportedAt"] as? String, (start + 25 * 60).ISO8601Format())
     }
 
+    func testUnrelatedTrafficCannotKeepAnIdlePrinterCurrent() throws {
+        for delta in [["result": "success"], ["device": [:]], Report.ams(remain: 42), ["mc_percent": true]] as [[String: Any]] {
+            let h = ModelHarness(self)
+            h.reportTime = start
+            let link = try XCTUnwrap(h.add(.p1s()).first)
+            link.answer()
+            for seconds in stride(from: 60, through: 25 * 60, by: 60) {
+                h.reportTime = start + Double(seconds)
+                link.report(delta.merging(["command": "push_status", "sequence_id": "\(seconds)", "msg": 1]))
+                h.model.tick()
+            }
+            let entry = try entries(h)[0]
+            XCTAssertEqual(entry["code"] as? String, "OFFLINE", "\(delta.keys)")
+            XCTAssertEqual(entry["reportedAt"] as? String, start.ISO8601Format())
+        }
+    }
+
+    func testNewJobBeforeItsStateCannotBeSharedAsIdle() throws {
+        let h = ModelHarness(self)
+        h.reportTime = start
+        let link = try XCTUnwrap(h.add(.p1s()).first)
+        link.answer(["gcode_state": "IDLE", "task_id": "", "subtask_name": ""])
+        h.reportTime = start + 10
+        link.report(["command": "push_status", "task_id": "first", "subtask_name": "Spacers",
+                     "mc_percent": 1, "mc_remaining_time": 75])
+        let waiting = try entries(h)[0]
+        XCTAssertEqual(waiting["code"] as? String, "OFFLINE")
+        XCTAssertEqual(waiting["reportedAt"] as? String, start.ISO8601Format())
+        h.reportTime = start + 12
+        link.report(["gcode_state": "RUNNING"])
+        let running = try entries(h)[0]
+        XCTAssertEqual(running["code"] as? String, "RUNNING")
+        XCTAssertEqual(running["reportedAt"] as? String, (start + 12).ISO8601Format())
+        XCTAssertEqual(running["project"] as? String, "Spacers")
+        XCTAssertEqual(running["jobId"] as? String, "first")
+    }
+
     func testAConnectionGapNeedsANewStateEvenDuringTheCardsGrace() throws {
         let h = ModelHarness(self)
         h.reportTime = start
