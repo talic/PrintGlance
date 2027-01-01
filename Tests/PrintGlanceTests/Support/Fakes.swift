@@ -50,11 +50,11 @@ final class FakeMQTT: MQTTSession {
     /// One `device/<serial>/report` message, as `{"print": …}`.
     func report(_ print: [String: Any]) {
         let data = try! JSONSerialization.data(withJSONObject: ["print": print])
-        onMessage?("device/report", data)
+        send(data)
     }
 
     /// Raw bytes from the printer, for hostile payloads.
-    func send(_ raw: Data) { onMessage?("device/report", raw) }
+    func send(_ raw: Data) { onMessage?(subscriptions.last ?? "device/report", raw) }
 
     /// "MQTT CONNACK 5" is a rejected access code, "ECONNREFUSED" a refused socket.
     func drop(_ reason: String?) { onDisconnect?(reason) }
@@ -153,6 +153,7 @@ final class FakeNetwork {
 final class ModelHarness {
     let defaults: UserDefaults
     let dir: URL
+    var reportTime: Date?
     let printers = FakePrinters()
     let notifications = NotificationLog()
     let network = FakeNetwork()
@@ -191,6 +192,7 @@ final class ModelHarness {
             makeClient: { [printers] in printers.make() },
             scan: network.scan,
             connectTimeout: connectTimeout,
+            clock: { [weak self] in self?.reportTime ?? Date() },
             updates: AppUpdateChecker(defaults: defaults, localVersion: Self.version, session: StubGitHub.session()),
             installer: AppInstaller(
                 appURL: appURL,

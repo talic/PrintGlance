@@ -31,6 +31,8 @@ See your Bambu Lab print's progress and finish time in the Mac menu bar. You do 
 
 PrintGlance works with Bambu Lab printers that show an access code on their LAN or Network page, such as the A1, P1, P2S, X1, H2, and X2D.
 
+Apps that read `printers.json` can use each printer’s optional `reportedAt` time to tell how old its status is. A printer that keeps reporting while idle refreshes that time about every five minutes. After a disconnect the file shows **Offline** until the printer confirms its state again. [How report times work](docs/ARCHITECTURE.md#report-times)
+
 ## What you need
 
 - A Mac with macOS 14 or later

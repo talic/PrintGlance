@@ -24,6 +24,32 @@ final class BambuSnapshotTests: XCTestCase {
         XCTAssertFalse(s.isOnline(now: t0 + 121))
     }
 
+    func testStatusTimeRequiresAnUnbrokenStreamForTheSameJob() {
+        let snapshot = BambuSnapshot(printerID: "a", name: "A")
+        func receive(_ report: [String: Any], at offset: TimeInterval) {
+            snapshot.ingest(["print": report], now: t0 + offset)
+        }
+        receive(Report.ams(remain: 55), at: 0)
+        XCTAssertNil(snapshot.stateReportedAt)
+        receive(Report.state("IDLE", task: "first"), at: 1)
+        receive(["command": "push_status", "sequence_id": "99", "msg": 1], at: 2)
+        receive(["mc_percent": true], at: 3)
+        receive(["command": "project_file", "gcode_state": "FINISH"], at: 4)
+        XCTAssertEqual(snapshot.stateReportedAt, t0 + 1)
+        XCTAssertEqual(snapshot.printer(now: t0 + 4).state, "IDLE")
+        receive(["command": "push_status", "bed_temper": 22], at: 5)
+        XCTAssertEqual(snapshot.stateReportedAt, t0 + 5)
+        receive(["task_id": "next", "mc_percent": 0], at: 6)
+        receive(["command": "push_status", "nozzle_temper": 190], at: 7)
+        XCTAssertFalse(snapshot.hasCurrentState(now: t0 + 7))
+        XCTAssertEqual(snapshot.stateReportedAt, t0 + 5)
+        receive(Report.state("PREPARE", task: "next"), at: 8)
+        XCTAssertEqual(snapshot.stateReportedAt, t0 + 8)
+        receive(["command": "push_status", "nozzle_temper": 200], at: 128)
+        XCTAssertFalse(snapshot.hasCurrentState(now: t0 + 128))
+        XCTAssertEqual(snapshot.stateReportedAt, t0 + 8)
+    }
+
     func testReportInsideGraceRestoresStaleWindow() {
         let s = reported(at: t0)
         s.connectionLost(now: t0)

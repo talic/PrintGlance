@@ -355,6 +355,8 @@ final class MQTT311Client: MQTTSession, @unchecked Sendable {
                 fail("MQTT CONNACK \(code)", generation: generation)
             }
         case 3: // PUBLISH
+            // A retained message can predate this subscription by any amount.
+            guard first & 0x01 == 0 else { return }
             parsePublish(packet, generation: generation)
         case 13: // PINGRESP
             break
